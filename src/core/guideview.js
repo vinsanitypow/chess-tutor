@@ -4,7 +4,8 @@
 //   1. why the opponent played their last move: the guide's note for it (under "Guide"),
 //      else the ideas the move carries (core/ideas.js);
 //   2. the player's book moves (up to 3), each with the line it leads to (tap: preview);
-//   3. when there is nothing for 1, the guide's plans for the player's side, one per page.
+//   3. when there is nothing for 1, the guide's plans for the player's side, one per page
+//      (not while the player is in check or has a piece en prise: no long-term plans then).
 // In practice, the target opening's overview comes first until the player's first move.
 import { openingPhase, currentName, PHASE_MAX_MOVE } from './phase.js';
 import { distinctLabel } from './openings.js';
@@ -13,6 +14,9 @@ import { finalizeTexts, segsOf, fenAfterMove } from './tokens.js';
 import { moveIdeas, ideaTexts } from './ideas.js';
 import { gameNames, markGuideText, guideChunks, noteFens } from './guides.js';
 import { sideLabel } from './openings.js';
+import { undefended } from './overlays.js';
+import { Chess } from 'chessops/chess';
+import { parseFen } from 'chessops/fen';
 
 /** Book moves offered on the panel at most. */
 export const GUIDE_OPTIONS = 3;
@@ -46,6 +50,13 @@ export function guideActive(book, guides, game) {
   return Boolean(guides && moveNo(fenOf(game)) <= PHASE_MAX_MOVE && guides.forNames(gameNames(book, game)));
 }
 
+/** Whether the player can think about plans: not in check, no piece en prise by SEE. */
+function calm(fen, you) {
+  const pos = Chess.fromSetup(parseFen(fen).unwrap()).unwrap();
+  if (pos.turn === you && pos.isCheck()) return false;
+  return !undefended(fen).some((u) => u.color === you);
+}
+
 /**
  * The book move's line to preview and its label: the position's own name if it has one,
  * else the most popular named line further down.
@@ -73,9 +84,10 @@ function leadsOf(book, fen, current) {
  *   you: 'white' | 'black',
  *   note?: string,                 // "You predicted …" after the opponent's reply
  *   overview?: { title: string, text: string } | null,   // practice: shown before the first move
+ *   lines?: Record<number, { pv: string[] }> | null,   // the analyst's lines before their last move
  * }} o
  */
-export function guideCard({ book, guides, game, you, note = '', overview = null }) {
+export function guideCard({ book, guides, game, you, note = '', overview = null, lines = null }) {
   if (!guideActive(book, guides, game)) return null;
   const fen = fenOf(game);
   const names = gameNames(book, game);
@@ -94,7 +106,7 @@ export function guideCard({ book, guides, game, you, note = '', overview = null 
       items.push(...guideItems('guide', label, hit.note.text, noteFens(game, game.history.length - 1), last.color));
       why = true;
     } else {
-      const ideas = ideaTexts(moveIdeas(last.fenBefore, last.uci, { book }), you);
+      const ideas = ideaTexts(moveIdeas(last.fenBefore, last.uci, { book, lines }), you);
       if (ideas.length) {
         items.push({ kind: 'idea', heading: label, texts: ideas });
         why = true;
@@ -115,8 +127,8 @@ export function guideCard({ book, guides, game, you, note = '', overview = null 
     .filter(Boolean);
   if (options.length) items.push({ kind: 'options', heading: 'Your options', texts: [], options });
 
-  // 3. The plan, when nothing explains their move.
-  if (!why && guide) {
+  // 3. The plan, when nothing explains their move and nothing is burning.
+  if (!why && guide && calm(fen, you)) {
     for (const plan of guide.plans[you] ?? []) items.push(...guideItems('plan', 'Plan', plan, [fen], you, { pageBreak: true }));
   }
   if (!items.some((it) => it.kind !== 'note')) return null;

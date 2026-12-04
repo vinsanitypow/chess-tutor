@@ -185,6 +185,9 @@ function breakPrep(c) {
 function prevents(c) {
   // After a check every other move is illegal: nothing to say about what it stops.
   if (c.after.isCheck()) return null;
+  // Only moves the opponent was really considering count.
+  const real = candidateMoves(c);
+  if (!real.size) return null;
   const bt = withTurn(c.before, c.enemy);
   const out = [];
   const seen = new Set();
@@ -211,6 +214,7 @@ function prevents(c) {
         if (!fresh.isEmpty()) kind = 'attack';
       }
       if (!kind) continue;
+      if (!real.has(`${makeSquare(from)}${makeSquare(to)}`)) continue;
       // A unit put on the square changes the move into a capture: another story.
       if (c.after.board.occupied.has(to)) continue;
       if (seeAfterHop(bt, from, to) > 0) continue; // it wasn't good before either
@@ -227,6 +231,26 @@ function prevents(c) {
   const rank = { check: 0, pin: 1, attack: 2 };
   out.sort((a, b) => rank[a.kind] - rank[b.kind]);
   return { id: 'prevents', color: c.mover, moves: out.slice(0, 2) };
+}
+
+/**
+ * The opponent's real candidate moves before the move (UCI): their next two moves in the
+ * named book lines through the position, and their moves in the analyst's top 3 lines
+ * (first four plies).
+ */
+function candidateMoves(c) {
+  const out = new Set();
+  if (c.book) {
+    for (const { index, ply } of c.book.linesThrough(c.before)) {
+      const ucis = c.book.line(index).uci;
+      for (const k of [ply + 1, ply + 3]) if (ucis[k]) out.add(ucis[k]);
+    }
+  }
+  for (const n of [1, 2, 3]) {
+    const pv = c.lines?.[n]?.pv ?? [];
+    for (const k of [1, 3]) if (pv[k]) out.add(pv[k]);
+  }
+  return out;
 }
 
 /** The moved bishop, rook or queen now pins an enemy piece to its king or to a more valuable piece. */
@@ -350,7 +374,7 @@ const DETECTORS = [gambit, wingForCenter, fianchettoPrep, fianchetto, breakPrep,
  *   `facts`: the move's fact sheet (for the engine verdict, attacks, castling); computed
  *   statically when missing.
  */
-export function moveIdeas(fenBefore, uci, { book = null, facts = null } = {}) {
+export function moveIdeas(fenBefore, uci, { book = null, facts = null, lines = null } = {}) {
   const before = toPos(fenBefore);
   const m = toLegalMove(before, uci);
   const mover = before.turn;
@@ -362,7 +386,7 @@ export function moveIdeas(fenBefore, uci, { book = null, facts = null } = {}) {
   if (captured?.color === mover) captured = undefined; // castling
   const c = {
     before, after, mv: m, mover, enemy: opposite(mover), role: piece.role, captured,
-    uci: makeUci(m), san: makeSan(before, m), book,
+    uci: makeUci(m), san: makeSan(before, m), book, lines,
     f: facts ?? moveFacts(fenBefore, uci),
   };
   const out = [];

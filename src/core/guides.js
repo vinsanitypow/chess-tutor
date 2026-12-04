@@ -5,7 +5,9 @@
 // - `at` an exact line (SAN): it matches that line, and any game that reaches the same
 //   position with the same last move (a transposition), or
 // - `when` a side plays a move (SAN) while the game's opening name contains the guide's
-//   `family_match` (for setups like the London, played in many orders).
+//   `family_match` (for setups like the London, played in many orders), and only when
+//   its `requires` conditions hold in the position before the move ("white bishop on
+//   f4", "no white bishop on c1").
 // Guide texts are written for the app; squares and moves in them become tokens here, the
 // same tappable chips as the feedback (core/tokens.js).
 import { Chess } from 'chessops/chess';
@@ -24,7 +26,8 @@ export const VERIFY_PLIES = 6;
 /**
  * @typedef {'white' | 'black'} Color
  * @typedef {{ at: string, uci: string[], key: string, last: string, color: Color, text: string }
- *   | { when: { side: Color, move: string }, text: string }} Note
+ *   | { when: { side: Color, move: string }, requires: Requirement[], text: string }} Note
+ * @typedef {{ color: Color, role: string, square: string, absent: boolean }} Requirement
  * @typedef {{ id: string, title: string, family_match: string, main_side: Color, system: boolean,
  *   overview: string, plans: { white: string[], black: string[] }, notes: Note[] }} Guide
  */
@@ -59,7 +62,13 @@ export function compileGuides(raws) {
         const last = game.history.at(-1);
         notes.push({ at: clean(n.at), uci, key: bookKey(last.fenAfter), last: last.uci, color: last.color, text });
       } else if (n.when?.side && n.when?.move) {
-        notes.push({ when: { side: n.when.side, move: String(n.when.move) }, text });
+        const requires = [];
+        for (const raw of [].concat(n.requires ?? [])) {
+          const q = parseRequirement(raw);
+          if (q) requires.push(q);
+          else problems.push(`${g.id}: when ${n.when.side} plays ${n.when.move}: can't read the condition "${raw}"`);
+        }
+        notes.push({ when: { side: n.when.side, move: String(n.when.move) }, requires, text });
       } else problems.push(`${g.id}: a note has neither "at" nor "when"`);
     }
     return {
@@ -74,6 +83,34 @@ export function compileGuides(raws) {
     };
   });
   return { data: { version: GUIDES_VERSION, guides }, problems };
+}
+
+/** "white bishop on f4" / "no white bishop on c1" as a condition, or null. */
+export function parseRequirement(raw) {
+  const m = /^(no )?(white|black) (king|queen|rook|bishop|knight|pawn) on ([a-h][1-8])$/.exec(String(raw).trim());
+  return m ? { absent: Boolean(m[1]), color: m[2], role: m[3], square: m[4] } : null;
+}
+
+/** Whether every condition of a note holds in a position. */
+export function requirementsHold(requires, fen) {
+  if (!requires?.length) return true;
+  const board = toPos(fen).board;
+  return requires.every((q) => {
+    const p = board.get(squareIndex(q.square));
+    const there = Boolean(p && p.color === q.color && p.role === q.role);
+    return q.absent ? !there : there;
+  });
+}
+
+/**
+ * The UCI of a `when` note's move in a position (before the move), when that side is to
+ * move, the move is legal and the note's conditions hold; else null.
+ * @param {string} fen
+ * @param {Extract<Note, { when: any }>} note
+ */
+export function whenMoveUci(fen, note) {
+  if (toPos(fen).turn !== note.when.side || !requirementsHold(note.requires, fen)) return null;
+  return sanUci(fen, note.when.move);
 }
 
 /**
@@ -134,7 +171,7 @@ export function createGuides(data) {
       if (!g) return null;
       for (const n of g.notes) {
         if (!('when' in n) || n.when.side !== h.color) continue;
-        if (sanUci(h.fenBefore, n.when.move) === h.uci) return { guide: g, note: n };
+        if (whenMoveUci(h.fenBefore, n) === h.uci) return { guide: g, note: n };
       }
       return null;
     },

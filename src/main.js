@@ -563,13 +563,14 @@ function guidePanelCard() {
   const g = state.game;
   const pr = state.practice;
   const gd = pr && !pr.follow && lastPlayerPly(g) < 0 && state.guides ? state.guides.forName(pr.line.name) : null;
+  const lines = g.history.length ? cachedLines(g, g.history.length - 1) : null;
   const c = state.guideCache;
-  if (c.game === g && c.you === state.playerColor && c.note === state.note && c.guides === state.guides && c.book === state.book && c.gd === gd) return c.card;
+  if (c.game === g && c.lines === lines && c.you === state.playerColor && c.note === state.note && c.guides === state.guides && c.book === state.book && c.gd === gd) return c.card;
   const card = guideCard({
-    book: state.book, guides: state.guides, game: g, you: state.playerColor, note: state.note,
+    book: state.book, guides: state.guides, game: g, you: state.playerColor, note: state.note, lines,
     overview: gd ? { title: gd.title, text: gd.overview } : null,
   });
-  state.guideCache = { game: g, you: state.playerColor, note: state.note, guides: state.guides, book: state.book, gd, card };
+  state.guideCache = { game: g, lines, you: state.playerColor, note: state.note, guides: state.guides, book: state.book, gd, card };
   return card;
 }
 
@@ -796,6 +797,12 @@ function analyse(game, plies) {
     state.cache.set(key, entry);
   }
   return state.cache.get(key).promise;
+}
+
+/** The analyst's finished lines for the position before move `ply` of a game, or null. */
+function cachedLines(game, ply) {
+  const h = game.history[ply];
+  return h ? (state.cache.get(`${ply}:${h.fenBefore}`)?.result?.lines ?? null) : null;
 }
 
 /** Drop analyses that a cancel spoils: searches still running or queued, and cancelled ones. */
@@ -1159,7 +1166,7 @@ async function showCard(p) {
   const tags = p.tags ?? [];
   const grades = tags.length ? gradeTags(tags, facts) : [];
   // What the move prepares (opening ideas), and the guide's note for it if there is one.
-  facts.ideas = moveIdeas(p.move.fenBefore, p.move.uci, { book: state.book, facts });
+  facts.ideas = moveIdeas(p.move.fenBefore, p.move.uci, { book: state.book, facts, lines: cachedLines(p.gameAfter, p.record.ply) });
   const hit = state.guides && state.book ? state.guides.noteFor(p.gameAfter, p.record.ply, gameNames(state.book, p.gameAfter)) : null;
   const guide = hit ? { texts: guideChunks(hit.note.text).map((t) => markGuideText(t, noteFens(p.gameAfter, p.record.ply), p.move.color)) } : null;
   // No tag given: the card reports what the move does, without a grade.

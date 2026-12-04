@@ -37,6 +37,8 @@ notes:
       The London by a different move order. The bishop still develops before e3.
 
   # Setup moves: match by move within the London family, whatever the move order.
+  # `requires`: conditions on the position before the move ("white bishop on f4",
+  # "no white bishop on c1"); the note only applies when they all hold.
   - when: { side: white, move: "e3" }
     text: >
       Builds the base of a solid pawn triangle (c3, d4, e3) and opens a path for the f1
@@ -56,6 +58,7 @@ notes:
       Goes to d2 rather than c3, keeping c3 free for the pawn and supporting a later e4 break.
 
   - when: { side: white, move: "h3" }
+    requires: ["white bishop on f4"]
     text: >
       Gives the f4 bishop a retreat on h2, so …Nh5 can't chase it into a trade.
 
@@ -64,6 +67,7 @@ notes:
       Black's main counterplay: attacks d4 from the side. Watch for …Qb6 next, hitting b2.
 
   - when: { side: black, move: "Qb6" }
+    requires: ["no white bishop on c1"]
     text: >
       Attacks b2, which lost its defender when the bishop left c1, and adds pressure on d4.
       White usually answers Qb3 or Qc1.
@@ -73,6 +77,7 @@ notes:
       Offers to trade the London bishop, often White's best piece in this setup.
 
   - when: { side: black, move: "Nh5" }
+    requires: ["white bishop on f4"]
     text: >
       Chases the f4 bishop. Without a retreat on h2 (h3 played), White may have to give up
       the bishop pair.
