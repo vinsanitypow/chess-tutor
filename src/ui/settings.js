@@ -20,6 +20,7 @@ export function renderSettings(el, s, onChange) {
   f.practice.checked = s.mode === 'practice';
   f.opponentBook.checked = s.opponentBook;
   f.bookHints.checked = s.bookHints;
+  f.showNextMove.checked = s.showNextMove;
 }
 
 function build(el, onChange) {
@@ -33,6 +34,7 @@ function build(el, onChange) {
       <legend>Openings</legend>
       <label class="row"><input type="checkbox" name="opponentBook"> Opponent plays book moves</label>
       <label class="row"><input type="checkbox" name="bookHints"> Book hints (arrows for book moves)</label>
+      <label class="row"><input type="checkbox" name="showNextMove"> Show my next move in the followed line</label>
     </fieldset>
     <fieldset>
       <legend>Coaching</legend>
@@ -63,6 +65,7 @@ function build(el, onChange) {
     practice: q('[name="mode"][value="practice"]'),
     opponentBook: q('[name="opponentBook"]'),
     bookHints: q('[name="bookHints"]'),
+    showNextMove: q('[name="showNextMove"]'),
   };
   const f = el._fields;
   f.askWhy.addEventListener('change', () => onChange({ askWhy: f.askWhy.checked }));
@@ -75,5 +78,6 @@ function build(el, onChange) {
   f.practice.addEventListener('change', () => f.practice.checked && onChange({ mode: 'practice' }));
   f.opponentBook.addEventListener('change', () => onChange({ opponentBook: f.opponentBook.checked }));
   f.bookHints.addEventListener('change', () => onChange({ bookHints: f.bookHints.checked }));
+  f.showNextMove.addEventListener('change', () => onChange({ showNextMove: f.showNextMove.checked }));
   el._built = true;
 }

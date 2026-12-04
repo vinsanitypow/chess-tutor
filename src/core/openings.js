@@ -159,6 +159,32 @@ export function shortName(name) {
   return g.slice(i + 1).trim().replace(/ Variations?$/, '') || familyOf(name);
 }
 
+/** Variation words that need their family to mean something: "Open" → "Open Sicilian". */
+const PREFIX_WORDS = new Set(['Open', 'Closed', 'Modern', 'Classical', 'Exchange', 'Advance', 'Fianchetto', 'Symmetrical', 'Accelerated', 'Old', 'Hyperaccelerated']);
+/** Variation words that add nothing: the family alone. */
+const PLAIN_WORDS = new Set(['Normal', 'Main Line', 'Mainline', 'Main']);
+/**
+ * "Sicilian Defense" → "Sicilian", "Italian Game" → "Italian", "Ruy Lopez" stays; a
+ * "Pawn Game" keeps its word ("King's Pawn Game": "the King's Pawn" says too little).
+ */
+const familyCore = (f) => (/Pawn Game$/.test(f) ? f : f.replace(/ (Defense|Defence|Opening|Game)$/, '') || f);
+
+/**
+ * A short label for a side's opening in the top bar: "Najdorf", "Open Sicilian",
+ * "Italian", "Ruy Lopez".
+ * @param {string} name
+ */
+export function sideLabel(name) {
+  const fam = familyOf(name);
+  const g = groupOf(name);
+  const i = g.indexOf(':');
+  if (i < 0) return familyCore(fam);
+  const v = trimVariation(g.slice(i + 1).trim());
+  if (PLAIN_WORDS.has(v)) return familyCore(fam);
+  if (PREFIX_WORDS.has(v)) return `${v} ${familyCore(fam)}`;
+  return v;
+}
+
 /**
  * "Sicilian Defense: Najdorf Variation, English Attack" → ["Sicilian Defense", "Najdorf Variation", "English Attack"];
  * "King's Indian Attack, with Bf5" → ["King's Indian Attack", "with Bf5"].
@@ -301,6 +327,49 @@ export function createBook(data) {
         if (n) return { ...n, ply: i, transposed: i > 0 && bookKey(game.startFen) === startKey };
       }
       return null;
+    },
+    /**
+     * The opening each side is playing: per side, the most specific name that side
+     * "made" (it played the move that first reached the name in this game), latest
+     * first. By move order first (names whose line is exactly the game's moves up to
+     * there); only when a side has none, by position (transposition, `transposed`).
+     * A name repeated further down its line ("Sicilian Defense: Open" after 3.d4 and
+     * after 3…cxd4) belongs to the side that reached it first.
+     * @param {{ startFen: string, history: { fenAfter: string, uci: string, color: 'white' | 'black' }[] }} game
+     * @param {number} [plies]
+     * @returns {{ white: (OpeningName & { ply: number, transposed: boolean }) | null,
+     *             black: (OpeningName & { ply: number, transposed: boolean }) | null }}
+     */
+    sideNames(game, plies = game.history.length) {
+      const fenAt = (i) => (i === 0 ? game.startFen : game.history[i - 1].fenAfter);
+      const fromStart = bookKey(game.startFen) === startKey;
+      const moves = game.history.slice(0, plies).map((h) => h.uci);
+      // Names per ply: by move order, and by position.
+      const byOrder = [];
+      const byPos = [];
+      for (let i = 1; i <= plies; i++) {
+        const ni = nodeIndex(fenAt(i));
+        if (ni === undefined) {
+          byOrder.push([]);
+          byPos.push([]);
+          continue;
+        }
+        const order = moves.slice(0, i).join(' ');
+        byOrder.push(fromStart ? data.nodes[ni][2].filter((li) => data.lines[li][2] === order).map((li) => ({ name: data.lines[li][1], eco: data.lines[li][0] })) : []);
+        byPos.push(namesAt(ni));
+      }
+      const pick = (perPly, color, transposed) => {
+        const first = new Map();
+        perPly.forEach((list, k) => list.forEach((n) => first.has(n.name) || first.set(n.name, k)));
+        for (let k = perPly.length - 1; k >= 0; k--) {
+          if (game.history[k].color !== color) continue;
+          const made = perPly[k].filter((n) => first.get(n.name) === k);
+          if (made.length) return { ...pickName(made), ply: k + 1, transposed };
+        }
+        return null;
+      };
+      const side = (color) => pick(byOrder, color, false) ?? pick(byPos, color, fromStart);
+      return { white: side('white'), black: side('black') };
     },
     /**
      * Book continuations from a position, most popular (`lines`) first.

@@ -5,7 +5,7 @@
 // The phase lasts while the game is in book, up to move 12 at most. Once a move leaves
 // the book (either side) or a move of move 13 is played, it is over for the rest of
 // the game, even if a later position is in the book again.
-import { groupOf, displayName, shortName } from './openings.js';
+import { groupOf, displayName, shortName, sideLabel } from './openings.js';
 import { sanLabel } from './notation.js';
 import { play } from './game.js';
 
@@ -54,6 +54,21 @@ export function openingPhase(book, game) {
 export function currentOpening(book, game) {
   if (!book || !openingPhase(book, game).on) return null;
   return book.lookup(game);
+}
+
+/**
+ * The opening each side is playing (book.sideNames), with short labels for the top bar,
+ * while the opening phase is on; null otherwise. `you` / `them`: by the player's colour.
+ * @param {Book | null} book
+ * @param {GameLike} game
+ * @param {'white' | 'black'} you
+ */
+export function sideOpenings(book, game, you) {
+  if (!book || !openingPhase(book, game).on) return null;
+  const n = book.sideNames(game);
+  const side = (x) => (x ? { name: x.name, eco: x.eco, label: sideLabel(x.name), ply: x.ply, transposed: x.transposed } : null);
+  const them = you === 'white' ? 'black' : 'white';
+  return { you: side(n[you]), them: side(n[them]), white: side(n.white), black: side(n.black) };
 }
 
 /** Number of named lines offered when the player chooses a line to follow. */
@@ -181,6 +196,7 @@ export function phaseSummary(book, game, end, player) {
     followed,
     moveNo: end.moveNo,
     san: end.san,
+    uci: end.uci,
     color: end.color,
     bookMoves: by === 'player' ? book.bookMoves(fenBefore).slice(0, 2).map(({ uci, san }) => ({ uci, san })) : [],
     maxMove: PHASE_MAX_MOVE,
@@ -215,13 +231,15 @@ export function stillInBook(book, game, fromPly = 0) {
 /**
  * The opening ticker: one line on the last move (either side) while the opening phase
  * covers it, else null (the strip then shows the last move pair).
- * "2…e6 · Book · French Defense", "2…h5 · Out of book (last: Dutch Defense)".
+ * "2…e6 · Book · French Defense", "2…h5 · Out of book (last: Dutch Defense)". On the
+ * opponent's moves (with `you` given) it says what they are playing: "5…a6 · Book ·
+ * they're playing the Najdorf", with `changed` when this move made their name.
  * `transposes` / `continues`: where the position can go (book.reach), for the sheet;
  * `count`: the number of other families it can still transpose into ("⇄ 2").
  * @param {Book | null} book
  * @param {GameLike} game
  */
-export function tickerLine(book, game) {
+export function tickerLine(book, game, you = null) {
   if (!book || !game.history.length) return null;
   const phase = openingPhase(book, game);
   if (!phase.startInBook) return null;
@@ -231,19 +249,28 @@ export function tickerLine(book, game) {
   if (end && !(end.ply === last && end.reason === 'left-book')) return null;
   const h = game.history[last];
   const move = sanLabel(h.san, h.color, moveNo(h.fenBefore));
+  const uci = h.uci;
   if (!book.isBook(h.fenAfter)) {
     const before = book.lookup(game, last);
     const text = `${move} · Out of book${before ? ` (last: ${displayName(before)})` : ''}`;
-    return { kind: 'out', color: h.color, move, name: before ? displayName(before) : null, text, full: text, count: 0, continues: [], transposes: [] };
+    return { kind: 'out', color: h.color, move, uci, name: before ? displayName(before) : null, text, full: text, count: 0, continues: [], transposes: [], theirs: null, changed: false };
   }
   const now = book.lookup(game);
   const name = displayName(now);
   const r = reachAfter(book, h.fenAfter, currentName(now), moveNo(h.fenBefore));
   const pick = (g) => ({ label: g.label, name: g.target.name, index: g.target.index });
-  const text = name ? `${move} · Book · ${name}` : `${move} · Book`;
+  // The opponent's move: what they are playing (the name their moves made).
+  const theirs = you && h.color !== you ? book.sideNames(game)[h.color] : null;
+  const text = theirs
+    ? `${move} · Book · they’re playing the ${sideLabel(theirs.name)}`
+    : name
+      ? `${move} · Book · ${name}`
+      : `${move} · Book`;
   const count = r.transposes.length;
   return {
-    kind: 'book', color: h.color, move, name, text,
+    kind: 'book', color: h.color, move, uci, name, text,
+    theirs: theirs ? { name: theirs.name, label: sideLabel(theirs.name) } : null,
+    changed: Boolean(theirs && theirs.ply === game.history.length),
     full: count ? `${text} ⇄ ${count}` : text,
     count,
     continues: r.continues.map(pick),

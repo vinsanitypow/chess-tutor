@@ -1,11 +1,13 @@
 // The feedback as cards: one for the player's move, and one for their prediction
 // when they made a guess. Each card has its own items (in reading order), board
 // shapes and playable lines. Pure: the UI pages and draws them.
+import { segsOf } from './tokens.js';
 
 /**
  * @typedef {{
  *   kind: string,          // why | refutation | better | faster | opening | practice | tag | effects | missed | prediction
  *   texts: string[],
+ *   segs?: import('./tokens.js').Seg[][],   // each text as segments (tappable squares and moves)
  *   cls?: string,          // look hint: grade of a tag line, prefix of a missed line …
  *   label?: string,        // a tag line's "Develop ✓"
  *   line?: string,         // a "Show line" button for this line kind
@@ -16,6 +18,7 @@
  *   kind: 'move' | 'prediction',
  *   title: string, sub: string, accent: string, mark?: string,
  *   items: CardItem[], shapes: object[], lines: Record<string, any>,
+ *   fens: Record<string, string | null>,   // the positions its tokens refer to
  *   autoplay: string | null,
  *   last: 'next' | 'continue' | 'deviation' | 'passive',   // what the last page's buttons do
  * }} Card
@@ -55,8 +58,11 @@ export function moveItems(fb) {
     ? [practice, why, opening, refutation, better, faster, tags, effects, missed]
     : [practice, opening, tags, effects, missed, better, refutation, faster];
   for (const part of order) items.push(...part);
-  return items;
+  return withSegs(items, fb.segs);
 }
+
+/** Each item's texts as segments, from the feedback's `segs` table. */
+const withSegs = (items, segs) => items.map((it) => ({ ...it, segs: it.texts.map((t) => segsOf(t, segs)) }));
 
 const pct = (x) => `${Math.round(x)}%`;
 
@@ -76,8 +82,9 @@ export function splitCards(fb) {
     title: hd.label,
     sub: hd.classification && !hd.decided && !hd.book && hd.winBefore !== undefined ? `${pct(hd.winBefore)} → ${pct(hd.winAfter)}` : '',
     accent: hd.book ? 'book' : hd.decided ? 'decided' : (hd.classification ?? 'none'),
-    items: [...(hd.decided ? [{ kind: 'decided', texts: [hd.text] }] : []), ...moveItems(fb)],
+    items: [...(hd.decided ? withSegs([{ kind: 'decided', texts: [hd.text] }], fb.segs) : []), ...moveItems(fb)],
     shapes: fb.shapes,
+    fens: fb.fens ?? {},
     lines: moveLines,
     autoplay: fb.autoplay,
     last: fb.practice ? 'deviation' : pred ? 'next' : 'continue',
@@ -90,11 +97,15 @@ export function splitCards(fb) {
     sub: '',
     mark: pred.mark,
     accent: 'prediction',
-    items: [
-      { kind: 'prediction', cls: `p-${pred.grade}`, texts: [first], line: pred.line ? 'reply' : undefined },
-      ...rest.map((t) => ({ kind: 'prediction', texts: [t] })),
-    ],
+    items: withSegs(
+      [
+        { kind: 'prediction', cls: `p-${pred.grade}`, texts: [first], line: pred.line ? 'reply' : undefined },
+        ...rest.map((t) => ({ kind: 'prediction', texts: [t] })),
+      ],
+      pred.segs,
+    ),
     shapes: pred.shapes,
+    fens: pred.fens ?? {},
     lines: pred.line ? { reply: pred.line } : {},
     autoplay: null,
     last: 'continue',

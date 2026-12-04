@@ -4,6 +4,7 @@
 import { TAGS, OPENING_TAGS, TAG_LABELS } from '../core/grade.js';
 import { sanLabel } from '../core/notation.js';
 import { renderCard } from './card.js';
+import { segsHtml } from './tokens.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -15,7 +16,10 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
  *   | { mode: 'predict', opponent: 'white' | 'black', guess: { san: string, color: 'white' | 'black' } | null, critical: boolean }
  *   | { mode: 'card', card: import('../core/cards.js').Card, index: number, count: number,
  *       line: null | { title: string, index: number, length: number, playing: boolean }, chosen: string | null,
- *       status?: string }} PanelView   (`status`: whose move it is, on a passive card)
+ *       status?: string, activeTok?: any }
+ *   | { mode: 'preview', name: string, short: string, segs: import('../core/tokens.js').Seg[] | null, more: boolean,
+ *       playing: boolean, atEnd: boolean, activeTok?: any }} PanelView
+ *   (`status`: whose move it is, on a passive card; `activeTok`: the tapped token)
  */
 
 /**
@@ -31,7 +35,7 @@ export function renderPanel(el, v, h) {
   el._card = null;
   // Re-render only when something shown changes: background renders (analysis
   // arriving) must not rebuild the chips under the player's finger.
-  const key = JSON.stringify(v);
+  const key = JSON.stringify({ ...v, activeTok: undefined, on: v.activeTok ? JSON.stringify(v.activeTok) : null });
   if (el._key === key) return;
   // A new question starts with the short list of chips.
   if (v.mode !== 'tags' || el._tagsFor !== v.san) el._more = false;
@@ -97,6 +101,28 @@ const VIEWS = {
     el.querySelectorAll('[data-follow]').forEach((b) => b.addEventListener('click', () => h.onFollowPick(Number(b.dataset.follow))));
     el.querySelector('[data-act="search"]')?.addEventListener('click', h.onFollowSearch);
     el.querySelector('[data-act="none"]').addEventListener('click', h.onFollowNone);
+  },
+
+  /** A named line playing on the board before the player decides to follow it. */
+  preview(el, v, h) {
+    const toks = [];
+    el.innerHTML = `
+      <p class="q">Preview: <strong title="${esc(v.name)}">${esc(v.short)}</strong></p>
+      ${v.segs ? `<p class="p-note pv-coop">${segsHtml(v.segs, toks)}</p>` : ''}
+      ${v.more ? '<p class="p-note muted">The line shows its first 12 moves …and continues.</p>' : ''}
+      <div class="btn-row">
+        <button type="button" class="btn" data-act="back">Back</button>
+        <button type="button" class="btn" data-act="replay">${v.playing ? 'Playing…' : 'Replay'}</button>
+        <button type="button" class="btn primary" data-act="follow">Follow this line</button>
+      </div>`;
+    el.querySelectorAll('[data-tok]').forEach((b) => {
+      const t = toks[Number(/** @type {HTMLElement} */ (b).dataset.tok)];
+      b.classList.toggle('on', Boolean(v.activeTok) && JSON.stringify(t) === JSON.stringify(v.activeTok));
+      b.addEventListener('click', () => h.onToken(t, {}));
+    });
+    el.querySelector('[data-act="back"]').addEventListener('click', h.onPreviewBack);
+    el.querySelector('[data-act="replay"]').addEventListener('click', h.onPreviewReplay);
+    el.querySelector('[data-act="follow"]').addEventListener('click', h.onPreviewFollow);
   },
 
   predict(el, v, h) {

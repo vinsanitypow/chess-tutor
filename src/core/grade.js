@@ -84,7 +84,7 @@ const GRADERS = {
     // The engine's best line after the move nets material for the player.
     const line = f.engine?.line;
     if (line && line.material > 0) {
-      return g('win-material', 'confirmed', { kind: 'line-wins', captures: line.captures, color: move.color, san: line.san });
+      return g('win-material', 'confirmed', { kind: 'line-wins', captures: line.captures, color: move.color, san: line.san, uci: line.uci ?? [] });
     }
     const real = f.attacks.filter((a) => a.real && a.role !== 'king');
     if (real.length) return g('win-material', 'partly', { kind: 'attack-no-gain', targets: real.map(ref), engine: Boolean(line) });
@@ -142,7 +142,7 @@ const GRADERS = {
   },
 
   check(f) {
-    if (f.move.check) return g('check', 'confirmed', { kind: 'check', san: f.move.san, mate: f.move.mate });
+    if (f.move.check) return g('check', 'confirmed', { kind: 'check', san: f.move.san, uci: f.move.uci, mate: f.move.mate });
     return g('check', 'not-true', { kind: 'no-check' });
   },
 
@@ -220,7 +220,7 @@ export function missed(facts, tags = []) {
   const forkHasKing = facts.fork?.targets.some((t) => t.role === 'king');
   if (facts.fork && !has('attack')) out.push({ kind: 'fork', targets: facts.fork.targets });
   if (facts.move.check && !has('check') && !(forkHasKing && !has('attack'))) {
-    out.push({ kind: 'check', san: facts.move.san, mate: facts.move.mate });
+    out.push({ kind: 'check', san: facts.move.san, uci: facts.move.uci, mate: facts.move.mate });
   }
   const c = facts.move.capture;
   if (c?.kind === 'winning' && !has('win-material')) out.push({ kind: 'capture', role: c.role, square: c.square });

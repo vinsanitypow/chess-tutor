@@ -5,6 +5,22 @@ import '@lichess-org/chessground/assets/chessground.brown.css';
 import '@lichess-org/chessground/assets/chessground.cburnett.css';
 
 /**
+ * Extra brushes (merged into chessground's defaults): a tapped token's ring, the
+ * overlays' rings for en-prise pieces (red yours, orange theirs), the analyst's arrows,
+ * and the followed line's next move (drawn dashed by CSS, keyed on its colour).
+ */
+const BRUSHES = {
+  tokRing: { key: 'tr', color: '#1b4fd8', opacity: 0.9, lineWidth: 8 },
+  ovMine: { key: 'om', color: '#d1202a', opacity: 0.85, lineWidth: 6 },
+  ovTheirs: { key: 'ot', color: '#f08a00', opacity: 0.9, lineWidth: 6 },
+  ovMineDim: { key: 'omd', color: '#d1202a', opacity: 0.35, lineWidth: 5 },
+  ovTheirsDim: { key: 'otd', color: '#f08a00', opacity: 0.4, lineWidth: 5 },
+  engine: { key: 'en', color: '#6a3fb5', opacity: 0.55, lineWidth: 10 },
+  engineDim: { key: 'end', color: '#6a3fb5', opacity: 0.25, lineWidth: 10 },
+  nextMove: { key: 'nm', color: '#1e9e45', opacity: 0.95, lineWidth: 9 },
+};
+
+/**
  * @param {HTMLElement} el
  * @param {{ onMove: (orig: string, dest: string) => void, onTap?: () => void }} handlers
  */
@@ -20,8 +36,8 @@ export function createBoard(el, { onMove, onTap }) {
     },
     premovable: { enabled: false },
     draggable: { enabled: true, showGhost: true },
-    // Shapes come from the feedback card only; the player can't draw their own.
-    drawable: { enabled: false, visible: true },
+    // Shapes come from the app only (cards, tokens, overlays); the player can't draw.
+    drawable: { enabled: false, visible: true, brushes: BRUSHES },
   });
   // Chessground caches the board's position and only clears it on scroll and resize.
   // When the board merely moves (the opening name or the update banner appears above
@@ -32,6 +48,7 @@ export function createBoard(el, { onMove, onTap }) {
   // Chessground swallows click/touch events, so listen for the pointer itself.
   if (onTap) el.addEventListener('pointerdown', () => onTap());
 
+  let lastClasses = '{}';
   return {
     /**
      * @param {{
@@ -53,6 +70,17 @@ export function createBoard(el, { onMove, onTap }) {
     /** Arrows and circles (chessground autoShapes); [] clears them. */
     setShapes(shapes) {
       cg.setAutoShapes(shapes);
+    },
+    /**
+     * Extra CSS classes per square (chessground highlight.custom): overlay tints and
+     * dots, token tints. Only redrawn when they change.
+     * @param {Record<string, string>} classes
+     */
+    setSquareClasses(classes) {
+      const key = JSON.stringify(classes);
+      if (key === lastClasses) return;
+      lastClasses = key;
+      cg.set({ highlight: { custom: new Map(Object.entries(classes)) } });
     },
     /** Piece placement currently drawn (for checks that the board shows the real position). */
     getFen: () => cg.getFen(),

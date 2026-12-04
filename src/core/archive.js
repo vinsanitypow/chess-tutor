@@ -8,7 +8,7 @@ import { openingPhase } from './phase.js';
 import { familyOf, groupOf } from './openings.js';
 
 /** Bump when the record format changes, and teach migrate() the old one. */
-export const ARCHIVE_SCHEMA = 1;
+export const ARCHIVE_SCHEMA = 2;
 export const EXPORT_FORMAT = 'chess-tutor-games';
 
 const RESULTS = { white: '1-0', black: '0-1' };
@@ -50,11 +50,15 @@ export function openingSummary(book, game, playerColor) {
     transposition,
     family: main ? familyOf(main) : null,
     variation: main ? groupOf(main) : null,
+    // The opening each side played (book.sideNames), as it stood when the book ended.
+    sides: sidesOf(book.sideNames(game, plies)),
     bookEnd: end
       ? { ply: end.ply, by: end.reason === 'move-limit' ? 'limit' : end.color === playerColor ? 'player' : 'opponent', reason: end.reason, san: end.san }
       : null,
   };
 }
+
+const sidesOf = (n) => ({ white: n.white?.name ?? null, black: n.black?.name ?? null });
 
 /**
  * One archived game. `records` are the per-move records the app keeps (tags, grades,
@@ -109,9 +113,11 @@ const isObj = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 export function migrate(rec) {
   if (!isObj(rec) || typeof rec.id !== 'string' || !Number.isInteger(rec.schema)) return null;
   if (rec.schema > ARCHIVE_SCHEMA) return null;
-  // schema 1 is the first; later versions convert here, step by step.
   if (!Array.isArray(rec.moves) || !Array.isArray(rec.records)) return null;
-  return rec;
+  let r = rec;
+  // 1 → 2: each side's opening name (unknown for older games).
+  if (r.schema === 1) r = { ...r, schema: 2, opening: r.opening ? { ...r.opening, sides: { white: null, black: null } } : r.opening };
+  return r;
 }
 
 /**
@@ -137,6 +143,23 @@ export function importGames(text) {
   }
   if (!isObj(o) || o.format !== EXPORT_FORMAT || !Array.isArray(o.games)) return [];
   return o.games.map(migrate).filter(Boolean);
+}
+
+/**
+ * A new per-move record (the app fills in the grades, prediction and reply later).
+ * `guided`: the followed line's next-move arrow was on the board when the move was
+ * played; `hinted`: hint mode's engine arrows were. Stats can leave such moves out.
+ * @param {{ fen: string, uci: string, san: string, ply: number, attempt?: number, guided?: boolean, hinted?: boolean }} o
+ */
+export function newMoveRecord(o) {
+  return {
+    fen: o.fen, uci: o.uci, san: o.san,
+    tags: null, skipped: false, grades: null, facts: null, classification: null,
+    asked: null, prediction: null, opponentActual: null,
+    ply: o.ply, attempt: o.attempt ?? 1, retried: false, undone: false,
+    win: null, inBook: null, onLine: null,
+    guided: Boolean(o.guided), hinted: Boolean(o.hinted),
+  };
 }
 
 /** A new game id: start time plus a random suffix. */

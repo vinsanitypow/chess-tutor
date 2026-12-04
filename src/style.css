@@ -22,6 +22,9 @@
   --book-bg: #f0edf7;
   --practice-bg: #fff4d6;
   --highlight: #ffe9a8;
+  --tok-bg: rgba(27, 79, 216, 0.07);
+  --tok-on-bg: #1b4fd8;
+  --tok-on: #fff;
 
   /* type */
   --font: 15px;
@@ -139,6 +142,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
+  white-space: pre-line;
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25);
 }
 
@@ -444,4 +448,66 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 @media (min-width: 700px) {
   body { background: #e7e2da; }
   .app { background: var(--bg); box-shadow: 0 0 0 1px var(--rule); }
+}
+
+/* ---------- visual cues ---------- */
+
+/* Squares and moves in feedback text: a soft underlined pill; the tap area is taller
+   than the look (at least 32 px), so the line spacing stays as it is. */
+.tok {
+  position: relative;
+  display: inline;
+  padding: 0 2px;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--tok-bg);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline dotted 1.5px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.tok::after { content: ''; position: absolute; left: -2px; right: -2px; top: 50%; height: max(32px, 100%); transform: translateY(-50%); }
+.tok.on { background: var(--tok-on-bg); color: var(--tok-on); text-decoration: none; }
+.moves .tok { justify-self: start; text-decoration: none; background: none; font-weight: inherit; padding: 0 4px; }
+.moves .mv.last.tok { font-weight: 700; }
+
+/* Board square classes (chessground highlight.custom). Overlay tints by net control,
+   dots for the player's control, token tints (faint: named on the card page; strong:
+   the tapped token). */
+cg-board square.ov-own1 { background-color: rgba(30, 150, 70, 0.16); }
+cg-board square.ov-own2 { background-color: rgba(30, 150, 70, 0.32); }
+cg-board square.ov-their1 { background-color: rgba(200, 40, 40, 0.15); }
+cg-board square.ov-their2 { background-color: rgba(200, 40, 40, 0.3); }
+cg-board square.ov-dot1 { background-image: radial-gradient(circle, rgba(20, 70, 160, 0.45) 0 11%, transparent 13%); }
+cg-board square.ov-dot2 { background-image: radial-gradient(circle, rgba(20, 50, 130, 0.9) 0 14%, transparent 16%); }
+.board.ov-dim cg-board square[class*='ov-'] { opacity: 0.45; }
+cg-board square.tok-faint { box-shadow: inset 0 0 0 3px rgba(27, 79, 216, 0.35); }
+cg-board square.tok-strong { background-color: rgba(27, 79, 216, 0.22); }
+
+/* The followed line's next move: a dashed green arrow (its brush colour, board.js). */
+cg-container svg.cg-shapes line[stroke='#1e9e45'] { stroke-dasharray: 0.08 0.26; }
+
+/* Each side's opening in the top bar. */
+.tb-name .side { opacity: 0.7; font-weight: 400; }
+.tb-name .sep { opacity: 0.5; margin: 0 5px; }
+
+/* The ticker flashes when the opponent commits to a named line. */
+.strip.flash .tk-main { animation: tk-flash 1.6s ease-out 1; }
+@keyframes tk-flash { 0%, 40% { background: var(--highlight); } 100% { background: transparent; } }
+.strip .cap { padding: 0 1px; }
+
+.sheet-sides { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: var(--font-small); }
+.pv-coop { margin: 0; }
+.layers-form .layer { align-items: flex-start; padding: 4px 0; }
+.layers-form .layer > span { display: flex; flex-direction: column; }
+.layers-form .layer-note { font-size: var(--font-small); }
+.layers-form .layer.hint .layer-name::after { content: ' (hint)'; color: var(--mistake); font-weight: 600; }
+.layers-form .layer.disabled { opacity: 0.55; }
+.layers-form input[type='checkbox'] { margin-top: 2px; }
+
+@media (max-width: 340px) {
+  .tb-icon { width: 34px; }
 }

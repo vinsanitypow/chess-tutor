@@ -64,7 +64,7 @@ export function replyReason(f) {
  */
 function mistakeReason(f) {
   const h = f.hanging.find((x) => x.confirmed);
-  if (h) return { kind: 'hanging', role: h.role, square: h.square, captureSan: h.captureSan };
+  if (h) return { kind: 'hanging', role: h.role, square: h.square, captureSan: h.captureSan, captureUci: h.captureUci };
   const r = f.engine?.refutation;
   if (r?.mated) return { kind: 'mated' };
   if (r && r.material < 0) return { kind: 'material', captures: r.captures, color: f.move.color };

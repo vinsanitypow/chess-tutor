@@ -29,15 +29,18 @@ import { registerServiceWorker } from './pwa/register.js';
 import { criticalMoment } from './core/critical.js';
 import { parseSettings, questionsFor, SETTINGS_KEY, parsePractice, PRACTICE_KEY } from './core/settings.js';
 import { lazyBook, displayName } from './core/openings.js';
-import { openingPhase, openingFacts, currentOpening, opponentLeftBook, tickerLine, moveBookStatus, predictionBook } from './core/phase.js';
-import { gameRecord, exportGames, idbStore, memoryStore, newGameId } from './core/archive.js';
-import { bookReply, bookHints, practiceDeviation, practiceStatus, followLine } from './core/practice.js';
+import { openingPhase, openingFacts, currentOpening, opponentLeftBook, tickerLine, moveBookStatus, predictionBook, sideOpenings } from './core/phase.js';
+import { gameRecord, exportGames, idbStore, memoryStore, newGameId, newMoveRecord } from './core/archive.js';
+import { bookReply, bookHints, practiceDeviation, practiceStatus, followLine, previewLine, nextLineMove, PREVIEW_PLIES } from './core/practice.js';
+import { overlayView, engineArrows, parseLayers, LAYERS_KEY } from './core/overlays.js';
+import { tokenShapes, parseSegs } from './core/tokens.js';
 import { lineFrames, numberedMoves } from './core/line.js';
 import { Engine } from './engine/engine.js';
 import { createBoard } from './ui/board.js';
 import { statusText, renderMoves, renderAnalysis } from './ui/views.js';
 import { renderPanel } from './ui/panel.js';
-import { cardNextPage } from './ui/card.js';
+import { cardNextPage, cardPageSquares } from './ui/card.js';
+import { renderLayers } from './ui/layers.js';
 import { renderSettings } from './ui/settings.js';
 import { renderPicker, resetPicker } from './ui/picker.js';
 import { renderLineSearch } from './ui/linesearch.js';
@@ -67,6 +70,9 @@ const els = {
   followStop: $('follow-stop'),
   undo: $('undo'),
   gear: $('settings-toggle'),
+  layersToggle: $('layers-toggle'),
+  layers: $('layers'),
+  layersForm: $('layers-form'),
   settings: $('settings'),
   settingsForm: $('settings-form'),
   analysis: $('analysis'),
@@ -127,6 +133,8 @@ const opponent = new Engine('opponent');
  *   attempt: number,    // 1, or 2+ after Try again at the same ply (stats use attempt 1)
  *   retried: boolean,   // Try again was used on this attempt
  *   undone: boolean,    // taken back by Undo during normal play
+ *   guided: boolean,    // the followed line's next-move arrow was showing
+ *   hinted: boolean,    // hint mode's engine arrows were showing
  * }} MoveRecord
  */
 
@@ -209,8 +217,17 @@ const state = {
   lineSearchOpen: false,
   sheetOpen: false,
   nameOpen: false,
-  /** Book hint arrows are on the board. */
-  hintsShown: false,
+  /** Board layers (core/overlays.js), kept in localStorage. */
+  layers: loadLayers(),
+  layersOpen: false,
+  /** The current card's (or guess's) shapes; overlays and cues are composed around them. */
+  cardShapes: /** @type {object[]} */ ([]),
+  /** The tapped token: its segment and what it draws. */
+  cue: /** @type {null | { tok: any, shapes: object[], squares: string[] }} */ (null),
+  /** The analyst's top moves for the position before the player's last move (arrows). */
+  lastEngine: /** @type {object[] | null} */ (null),
+  /** What the board shows right now that marks the next move (guided / hinted). */
+  shown: { next: /** @type {string | null} */ (null), hint: false },
 };
 
 const board = createBoard(els.board, {
@@ -218,6 +235,10 @@ const board = createBoard(els.board, {
   // Tapping the board turns the card's page; on the last page it goes on (a practice
   // deviation needs an explicit Try again / Play on).
   onTap: () => {
+    if (state.cue && !state.line && state.stage !== 'feedback') {
+      state.cue = null;
+      return render();
+    }
     if (state.stage !== 'feedback' || state.line) return;
     if (cardNextPage(els.panel)) return;
     if (currentCard()?.last !== 'deviation') onContinue();
@@ -240,6 +261,25 @@ function loadSettings() {
   } catch {
     return parseSettings(null); // storage blocked (private mode etc.)
   }
+}
+
+function loadLayers() {
+  try {
+    return parseLayers(localStorage.getItem(LAYERS_KEY));
+  } catch {
+    return parseLayers(null);
+  }
+}
+
+function onLayersChange(patch) {
+  state.layers = parseLayers({ ...state.layers, ...patch });
+  try {
+    localStorage.setItem(LAYERS_KEY, JSON.stringify(state.layers));
+  } catch {
+    /* not persisted, still applied */
+  }
+  if (state.layers.hint) prefetchBefore();
+  render();
 }
 
 function loadPractice() {
@@ -347,12 +387,6 @@ function render() {
     });
   }
   els.undo.disabled = !canUndo();
-  // Book hints: arrows for the player's book moves while it is their turn.
-  const hints = playersTurn && !L && state.settings.bookHints ? bookHints(state.book, g, state.practice) : [];
-  if (hints.length || state.hintsShown) {
-    board.setShapes(hints);
-    state.hintsShown = hints.length > 0;
-  }
   renderTopBar();
   renderStrip();
   renderPanel(els.panel, panelView(), PANEL_HANDLERS);
@@ -367,7 +401,16 @@ function render() {
   );
   els.sheet.hidden = !state.sheetOpen;
   if (state.sheetOpen) {
-    renderSheet(els.sheetOpening, { ticker: ticker(), chosen: state.practice?.follow ? state.practice.line.name : null }, { onFollow: onSheetFollow });
+    renderSheet(
+      els.sheetOpening,
+      {
+        ticker: ticker(),
+        chosen: state.practice?.follow ? state.practice.line.name : null,
+        // With a followed line in the top bar, each side's opening shows here.
+        sides: state.practice ? sideOpenings(state.book, g, state.playerColor) : null,
+      },
+      { onFollow: onSheetFollow, onMove: showMoveCue },
+    );
     renderMoves(els.moves, g.history, Number(g.startFen.split(' ')[5]) || 1);
   }
   if (els.gamesCount) els.gamesCount.textContent = state.gamesCount === null ? '' : `${state.gamesCount} saved game${state.gamesCount === 1 ? '' : 's'}`;
@@ -376,7 +419,116 @@ function render() {
   els.settings.hidden = !state.settingsOpen;
   els.gear.setAttribute('aria-expanded', String(state.settingsOpen));
   renderSettings(els.settingsForm, state.settings, onSettingsChange);
+  els.layers.hidden = !state.layersOpen;
+  els.layersToggle.setAttribute('aria-expanded', String(state.layersOpen));
+  renderLayers(els.layersForm, state.layers, onLayersChange);
+  drawBoardLayers();
   unscroll();
+}
+
+// ---------- board layers: overlays, card shapes, token cues ----------
+
+/** The card's shapes (or the guess arrow); [] clears them. A tapped token goes with them. */
+function setCardShapes(shapes) {
+  state.cardShapes = shapes;
+  state.cue = null;
+  drawBoardLayers();
+}
+
+const overlayCache = { key: '', value: null };
+/** Overlay data for a position (computed once per position and layer set). */
+function overlayFor(fen) {
+  const key = JSON.stringify([fen, state.playerColor, state.layers.control, state.layers.map, state.layers.undefended]);
+  if (overlayCache.key !== key) overlayCache.value = overlayView(fen, state.playerColor, state.layers);
+  overlayCache.key = key;
+  return overlayCache.value;
+}
+
+/** The analyst's lines for the position after `plies` moves, if that search has finished. */
+function settledLines(game, plies) {
+  const fen = plies === game.history.length ? G.fen(game) : game.history[plies].fenBefore;
+  const e = state.cache.get(`${plies}:${fen}`);
+  return e?.settled && e.result ? e.result.lines : null;
+}
+
+/**
+ * Everything drawn on the board, bottom to top: overlay rings (under the pieces; dimmed
+ * while a card shows arrows), the analyst's arrows, the next move of a followed line,
+ * book hints and the card's shapes; or, while a token is tapped, its cue alone. Square classes:
+ * overlay tints and dots, the card page's squares (faint), the tapped token (strong).
+ */
+function drawBoardLayers() {
+  const L = state.line;
+  const cue = state.cue;
+  const classes = {};
+  const add = (sq, c) => (classes[sq] = classes[sq] ? `${classes[sq]} ${c}` : c);
+  state.shown = { next: null, hint: false };
+  if (L) {
+    // The line player: only a tapped move of its caption (or the preview's sentence).
+    if (cue) cue.squares.forEach((q) => add(q, 'tok-strong'));
+    board.setShapes(cue ? cue.shapes : []);
+    board.setSquareClasses(classes);
+    els.board.classList.remove('ov-dim');
+    return;
+  }
+  const g = state.game;
+  const busy = state.cardShapes.length > 0 || Boolean(cue);
+  const ov = overlayFor(G.fen(g));
+  Object.entries(ov.classes).forEach(([q, c]) => add(q, c));
+  const rings = ov.shapes.map((x) => ({ ...x, brush: busy ? `${x.brush}Dim` : x.brush, below: true }));
+  const card = currentCard();
+  const playersTurn = state.ready && !state.stage && G.status(g) === 'playing' && G.turn(g) === state.playerColor && !state.error;
+  const extras = [];
+  // The analyst's top 3 for the position the player just left: on the move card, and
+  // (layer on) kept on the player's next turn.
+  if (card?.engine && (state.stage === 'feedback' ? state.cardIndex === 0 : !state.passive?.stale)) {
+    extras.push(...card.engine.map((x) => ({ ...x, brush: 'engineDim' })));
+  } else if (playersTurn && state.layers.engineAfter && state.lastEngine) {
+    extras.push(...state.lastEngine);
+  }
+  if (playersTurn) {
+    const next = state.settings.showNextMove ? nextLineMove(state.book, g, state.practice) : null;
+    if (next) {
+      extras.push({ orig: next.slice(0, 2), dest: next.slice(2, 4), brush: 'nextMove' });
+      state.shown.next = next;
+    }
+    if (state.settings.bookHints) extras.push(...bookHints(state.book, g, state.practice).filter((h) => !next || h.orig + h.dest !== next.slice(0, 4)));
+    // Hint mode: the analyst's top 3 for this position (once its search is done).
+    const lines = state.layers.hint ? settledLines(g, g.history.length) : null;
+    if (lines) {
+      extras.push(...engineArrows(lines));
+      state.shown.hint = true;
+    }
+  }
+  cardPageSquares(els.panel).forEach((q) => add(q, 'tok-faint'));
+  if (cue) cue.squares.forEach((q) => add(q, 'tok-strong'));
+  // A tapped token's cue stands alone (its arrows are exactly what the sentence counts);
+  // the card's own arrows come back when it is cleared.
+  board.setShapes(cue ? [...rings, ...cue.shapes] : [...rings, ...extras, ...state.cardShapes]);
+  board.setSquareClasses(classes);
+  els.board.classList.toggle('ov-dim', busy);
+}
+
+/** A tapped token: draw its cue; the same token again clears it. */
+function onToken(tok, fens) {
+  // A card's sentence is about the real position: leave a playing line first (a preview's
+  // tokens are its own moves and stay on it).
+  if (state.line && !state.line.preview) {
+    stopLine();
+    state.cardShapes = currentCard()?.shapes ?? [];
+  }
+  if (state.cue && JSON.stringify(state.cue.tok) === JSON.stringify(tok)) state.cue = null;
+  else {
+    const t = tokenShapes(tok, fens);
+    state.cue = { tok, shapes: t.shapes, squares: t.squares };
+  }
+  render();
+}
+
+/** A move tapped in the sheet (ticker or move list): close it and show the move. */
+function showMoveCue(uci) {
+  state.sheetOpen = false;
+  onToken({ t: 'mv', s: '', uci }, {});
 }
 
 /** What the bottom panel shows: one thing at a time. */
@@ -384,6 +536,14 @@ function panelView() {
   const p = state.pending;
   const s = state.stage;
   const critical = Boolean(p?.questions?.critical);
+  const L0 = state.line;
+  if (L0?.preview) {
+    const pv = L0.preview;
+    return {
+      mode: 'preview', name: pv.name, short: pv.short, segs: pv.coop ? parseSegs(pv.coop) : null, more: pv.more,
+      playing: L0.playing, atEnd: L0.index >= L0.frames.length - 1, activeTok: state.cue?.tok ?? null,
+    };
+  }
   const card = currentCard();
   if (card) {
     const L = state.line;
@@ -397,6 +557,7 @@ function panelView() {
       chosen: state.practice?.follow ? state.practice.line.name : null,
       // A passive card's foot says whose move it is (the status line is hidden).
       status: card.last === 'passive' ? (state.thinking || G.turn(g) !== state.playerColor ? 'They’re thinking…' : G.isCheck(g) ? 'Your move · check' : 'Your move') : '',
+      activeTok: state.cue?.tok ?? null,
     };
   }
   if (s === 'deciding') return { mode: 'wait', text: 'One moment…', critical: false };
@@ -429,7 +590,7 @@ const PANEL_HANDLERS = {
   onSkip: () => onSkip(),
   onUndoGuess: () => onUndoGuess(),
   onNotSure: () => onNotSure(),
-  onFollowPick: (i) => onFollowPick(i),
+  onFollowPick: (i) => startPreview(i, 'linepick'),
   onFollowSearch: () => ((state.lineSearchOpen = true), render()),
   onFollowNone: () => onFollowNone(),
   onClaim: () => onClaimDraw(),
@@ -443,6 +604,21 @@ const PANEL_HANDLERS = {
   onLineNext: () => stepLine(1),
   onLinePlay: () => toggleLinePlay(),
   onLineExit: () => exitLine(),
+  onToken: (tok, fens) => onToken(tok, fens),
+  onPageTurn: () => {
+    state.cue = null;
+    render();
+  },
+  onPreviewBack: () => exitLine(),
+  onPreviewReplay: () => {
+    if (!state.line) return;
+    state.cue = null;
+    state.line.index = 0;
+    pauseLine();
+    playLine();
+    render();
+  },
+  onPreviewFollow: () => onPreviewFollow(),
 };
 
 /**
@@ -463,12 +639,18 @@ function renderTopBar() {
     const op = currentOpening(state.book, state.game);
     full = op ? `${op.eco} ${displayName(op)}` : '';
     html = op ? `<span class="eco">${esc(op.eco)}</span>${esc(displayName(op))}` : 'Chess Tutor';
+    // In the opening phase: what each side is playing ("Them: —" until they commit).
+    const sides = sideOpenings(state.book, state.game, state.playerColor);
+    if (sides && (sides.you || sides.them)) {
+      html = `<span class="side">You:</span> ${esc(sides.you?.label ?? '—')}<span class="sep">·</span><span class="side">Them:</span> ${esc(sides.them?.label ?? '—')}`;
+      full = `You: ${sides.you?.name ?? '—'}\nThem: ${sides.them?.name ?? '—'}${op ? `\nPosition: ${op.eco} ${displayName(op)}` : ''}`;
+    }
   }
   if (els.name._html !== html) {
     els.name._html = html;
     els.name.innerHTML = html;
   }
-  els.name.setAttribute('aria-label', full || 'Chess Tutor');
+  els.name.setAttribute('aria-label', full.replace(/\n/g, '. ') || 'Chess Tutor');
   els.followStop.hidden = !pr?.follow;
   els.nameFull.textContent = full;
   els.nameFull.hidden = !(state.nameOpen && full);
@@ -476,7 +658,7 @@ function renderTopBar() {
 
 /** The opening ticker for the current position (computed once per position). */
 function ticker() {
-  if (state.ticker.game !== state.game) state.ticker = { game: state.game, value: tickerLine(state.book, state.game) };
+  if (state.ticker.game !== state.game) state.ticker = { game: state.game, value: tickerLine(state.book, state.game, state.playerColor) };
   return state.ticker.value;
 }
 
@@ -491,12 +673,14 @@ function renderStrip() {
   if (tk) {
     html = `<span class="tk-main">${esc(tk.text)}</span>${tk.count ? `<span class="tk-x" aria-label="Can transpose to ${tk.count} other openings">⇄ ${tk.count}</span>` : ''}`;
   } else if (L) {
-    html = L.caption
-      .map((m, i) => {
-        const text = `${m.num}${esc(m.san)}`;
-        return i === L.index - 1 ? `<span class="cur">${text}</span>` : text;
-      })
-      .join(' ');
+    // Each move of the caption can be tapped: the board goes to it, with its arrow.
+    html =
+      L.caption
+        .map((m, i) => {
+          const text = `${m.num}${esc(m.san)}`;
+          return `<span class="cap${i === L.index - 1 ? ' cur' : ''}" data-i="${i}">${text}</span>`;
+        })
+        .join(' ') + (L.preview?.more ? ' <span class="muted">…and continues</span>' : '');
   } else {
     const h = state.game.history;
     if (!h.length) html = '<span class="muted">No moves yet</span>';
@@ -513,6 +697,8 @@ function renderStrip() {
   }
   els.strip.classList.toggle('line', Boolean(L));
   els.strip.classList.toggle('ticker', Boolean(tk));
+  // The opponent just committed to a named line: a short highlight.
+  els.strip.classList.toggle('flash', Boolean(tk?.changed));
   els.strip.setAttribute('aria-label', tk ? `${tk.full}. Show the opening and the move list` : 'Show the move list');
 }
 
@@ -560,7 +746,10 @@ function purgeCache() {
 /** Pre-analyse the current position if the player is about to move ("before" eval). */
 function prefetchBefore() {
   const g = state.game;
-  if (G.status(g) === 'playing' && G.turn(g) === state.playerColor) analyse(g, g.history.length);
+  if (G.status(g) !== 'playing' || G.turn(g) !== state.playerColor) return;
+  const p = analyse(g, g.history.length);
+  // Hint mode draws the analyst's arrows once the search is done.
+  if (state.layers.hint) p.then(() => state.game === g && render()).catch(() => {});
 }
 
 /**
@@ -659,13 +848,12 @@ function onBoardMove(orig, dest) {
   const attempt = state.retry?.ply === ply ? state.retry.attempt + 1 : 1;
   state.retry = null;
   /** @type {MoveRecord} */
-  const record = {
-    fen: move.fenBefore, uci: move.uci, san: move.san,
-    tags: null, skipped: false, grades: null, facts: null, classification: null,
-    asked: null, prediction: null, opponentActual: null,
-    ply, attempt, retried: false, undone: false,
-    win: null, inBook: null, onLine: null,
-  };
+  const record = newMoveRecord({
+    fen: move.fenBefore, uci: move.uci, san: move.san, ply, attempt,
+    // What the board showed when the move was made (stats can leave these out).
+    guided: Boolean(state.shown.next), hinted: state.shown.hint,
+  });
+  state.cue = null;
   state.records.push(record);
   // The analyst starts on the new position at once (the "before" was prefetched).
   const analyses = moveAnalyses(next);
@@ -680,7 +868,7 @@ function onBoardMove(orig, dest) {
   factsP.catch(fail);
   /** @type {Pending} */
   const p = {
-    record, factsP, afterP: analyses[1], gameId: state.gameId, move, gameAfter: next,
+    record, factsP, beforeP: analyses[0], afterP: analyses[1], gameId: state.gameId, move, gameAfter: next,
     questions: { why: false, predict: false, critical: false }, tags: null, guess: null, guessP: null, guessTimer: null,
     // The opening chips while the opening phase was on before this move.
     openingTags: Boolean(book && openingPhase(book, prev).on),
@@ -694,7 +882,7 @@ function onBoardMove(orig, dest) {
   state.pending = p;
   state.feedback = null;
   state.cards = null;
-  board.setShapes([]);
+  setCardShapes([]);
   analysePlayerMove(move, next, analyses);
   decideQuestions(p, analyses[0]);
 }
@@ -791,15 +979,53 @@ function onFollowNone() {
 function onCardFollow(index, name) {
   if (!currentCard()) return;
   if (state.practice?.follow && state.practice.line.name === name) state.practice = null;
-  else followFrom(index);
+  else return startPreview(index, 'card');
   render();
 }
 
 /** A name in the ticker sheet: follow it (tap the followed one again to stop). */
 function onSheetFollow(index, name) {
-  if (state.practice?.follow && state.practice.line.name === name) state.practice = null;
-  else if (!followFrom(index)) return;
   state.sheetOpen = false;
+  if (!(state.practice?.follow && state.practice.line.name === name)) return startPreview(index, 'sheet');
+  state.practice = null;
+  saveGame();
+  render();
+}
+
+// --- previewing a line before following it ---
+
+/**
+ * Play named line `index` on the board from the current position (the moves still
+ * needed, up to PREVIEW_PLIES), with Follow this line / Replay / Back. `from`: where the
+ * name was tapped (the card, the sheet, the line picker), so Follow does what a tap
+ * there used to do.
+ */
+function startPreview(index, from) {
+  const pv = state.book ? previewLine(state.book, state.game, index, state.playerColor) : null;
+  if (!pv) {
+    // Not reachable as a preview (e.g. a custom start): follow as before.
+    if (from === 'linepick') return onFollowPick(index);
+    if (followFrom(index)) saveGame();
+    return render();
+  }
+  stopLine();
+  state.cue = null;
+  const { frames, san } = lineFrames(pv.start, pv.uci, PREVIEW_PLIES);
+  state.line = {
+    kind: 'preview', title: `Preview: ${pv.short}`, frames, caption: numberedMoves(pv.start, san), uci: pv.uci,
+    index: 0, playing: false, timer: null, preview: { ...pv, from },
+  };
+  playLine();
+  render();
+}
+
+function onPreviewFollow() {
+  const pv = state.line?.preview;
+  if (!pv) return;
+  stopLine();
+  state.cue = null;
+  if (pv.from === 'linepick') return onFollowPick(pv.index);
+  followFrom(pv.index);
   saveGame();
   render();
 }
@@ -829,7 +1055,7 @@ function onGuess(orig, dest) {
     if (state.pending === p && state.stage === 'predict' && p.guess === guess) showCard(p);
   }, GUESS_UNDO_MS);
   render(); // the board returns to the real position
-  board.setShapes([{ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush: 'blue' }]);
+  setCardShapes([{ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush: 'blue' }]);
 }
 
 /** The undo bar's Undo: back to prediction mode. */
@@ -839,7 +1065,7 @@ function onUndoGuess() {
   clearTimeout(p.guessTimer);
   p.guess = null;
   p.guessP = null; // its result, if it comes, is ignored
-  board.setShapes([]);
+  setCardShapes([]);
   render();
 }
 
@@ -848,7 +1074,7 @@ function onNotSure() {
   if (state.stage !== 'predict' || !p || p.guess) return;
   p.guess = null;
   p.guessP = null;
-  board.setShapes([]);
+  setCardShapes([]);
   showCard(p);
 }
 
@@ -890,21 +1116,27 @@ async function showCard(p) {
   }
   if (state.pending !== p) return;
   if (p.deviation) fb = withPractice(fb, p.deviation, p.deviationRest ?? []);
+  // The analyst's top 3 for the position the player left (shown on the move card). The
+  // facts already waited for this search, so it has settled.
+  const beforeLines = (await p.beforeP.catch(() => null))?.lines ?? null;
+  if (state.pending !== p) return;
+  state.lastEngine = engineArrows(beforeLines);
   // A move without questions: card 1 while the game goes on, unless it must pause.
   if (p.unasked && !pausesGame(fb, { deviation: Boolean(p.deviation), gameOver: G.status(p.gameAfter) !== 'playing' })) {
-    const card = passiveCard(fb);
+    const card = { ...passiveCard(fb), engine: state.lastEngine };
     endCoaching();
     state.passive = { card, ply: p.record.ply };
-    board.setShapes(card.shapes);
+    setCardShapes(card.shapes);
     render();
     return opponentTurn();
   }
   state.feedback = fb;
   // Two cards: your move, then your prediction (only when you guessed).
   state.cards = splitCards(fb);
+  state.cards[0].engine = state.lastEngine;
   state.cardIndex = 0;
   state.stage = 'feedback';
-  board.setShapes(state.cards[0].shapes);
+  setCardShapes(state.cards[0].shapes);
   render();
   // Mistakes and blunders: the refutation plays once on its own.
   if (state.cards[0].autoplay) startLine(state.cards[0].autoplay, { autoplay: true });
@@ -926,7 +1158,7 @@ function onContinue() {
     // Card 1's arrows and line go; card 2 brings its own.
     stopLine();
     state.cardIndex++;
-    board.setShapes(currentCard().shapes);
+    setCardShapes(currentCard().shapes);
     return render();
   }
   endCoaching();
@@ -953,7 +1185,7 @@ function endCoaching() {
   state.cards = null;
   state.cardIndex = 0;
   state.lineSearchOpen = false;
-  board.setShapes([]);
+  setCardShapes([]);
   saveGame();
   render();
 }
@@ -1073,11 +1305,11 @@ function startLine(kind, { autoplay = false } = {}) {
   const L = currentCard()?.lines?.[kind];
   if (!L) return;
   stopLine();
-  const { frames, san } = lineFrames(L.start, L.uci);
+  const { frames, san, uci } = lineFrames(L.start, L.uci);
   if (frames.length < 2) return;
   const title = LINE_TITLES[kind] ?? L.title ?? 'Line';
-  state.line = { kind, title, frames, caption: numberedMoves(L.start, san), index: 0, playing: false, timer: null };
-  board.setShapes([]);
+  state.line = { kind, title, frames, caption: numberedMoves(L.start, san), uci, index: 0, playing: false, timer: null };
+  setCardShapes([]);
   if (autoplay) playLine();
   render();
 }
@@ -1127,7 +1359,8 @@ function stopLine() {
 function exitLine() {
   if (!state.line) return;
   stopLine();
-  board.setShapes(state.stage !== 'feedback' && state.passive?.stale ? [] : (currentCard()?.shapes ?? []));
+  state.cue = null;
+  setCardShapes(state.stage !== 'feedback' && state.passive?.stale ? [] : (currentCard()?.shapes ?? []));
   render();
 }
 
@@ -1193,6 +1426,7 @@ function takeBack(n) {
   state.note = '';
   state.panel = null;
   state.passive = null;
+  state.lastEngine = null;
   stopLine();
   state.game = G.undo(state.game, n);
   // Back on the practice line: practice steering again.
@@ -1256,7 +1490,7 @@ async function opponentTurn() {
   // The passive card's arrows were for the position before this reply.
   if (state.passive) {
     state.passive.stale = true;
-    if (!state.line) board.setShapes([]);
+    if (!state.line) setCardShapes([]);
   }
   // "Your opponent left the book with …h5."
   const left = opponentLeftBook(state.book, state.game, state.game.history.length - 1);
@@ -1298,6 +1532,7 @@ async function newGame(saved = null) {
   state.meta = saved?.meta ?? { id: newGameId(), startedAt: new Date().toISOString() };
   state.archivedKey = '';
   state.passive = null;
+  state.lastEngine = null;
   state.cache = new Map();
   state.panel = null;
   state.records = saved ? saved.records : [];
@@ -1353,14 +1588,33 @@ document.addEventListener(
 );
 // The strip opens the sheet: the opening (continues as / can transpose to) and the
 // move list (not while a line plays: the strip is its caption then).
-els.strip.addEventListener('click', () => {
-  if (state.line) return;
+els.strip.addEventListener('click', (ev) => {
+  const L = state.line;
+  if (L) {
+    // A move of the line's caption: the board shows the position before it, and its arrow.
+    const c = /** @type {HTMLElement} */ (ev.target).closest('[data-i]');
+    if (!c) return;
+    const i = Number(/** @type {HTMLElement} */ (c).dataset.i);
+    const uci = L.uci?.[i] ?? null;
+    pauseLine();
+    L.index = i;
+    state.cue = uci ? { tok: { t: 'mv', s: '', uci }, ...tokenShapes({ t: 'mv', s: '', uci }, {}) } : null;
+    return render();
+  }
   state.sheetOpen = true;
+  render();
+});
+els.moves.addEventListener('click', (ev) => {
+  const b = /** @type {HTMLElement} */ (ev.target).closest('[data-mv]');
+  if (b) showMoveCue(/** @type {HTMLElement} */ (b).dataset.mv);
+});
+els.layersToggle.addEventListener('click', () => {
+  state.layersOpen = !state.layersOpen;
   render();
 });
 els.exportGames.addEventListener('click', () => onExportGames().catch((err) => console.warn(err)));
 els.deleteGames.addEventListener('click', () => onDeleteGames().catch((err) => console.warn(err)));
-for (const [el, key] of [[els.settings, 'settingsOpen'], [els.sheet, 'sheetOpen']]) {
+for (const [el, key] of [[els.settings, 'settingsOpen'], [els.sheet, 'sheetOpen'], [els.layers, 'layersOpen']]) {
   el.querySelector('[data-close]').addEventListener('click', () => {
     state[key] = false;
     render();
@@ -1385,7 +1639,8 @@ if (import.meta.env.DEV) {
     state, G, render, board, bookTiming, newGame,
     onBoardMove, onTag, onSkip, onContinue, onNotSure, onTryAgain, onPlayOn, onPickOpening, openPicker, startLine,
     onFollowPick, onFollowNone, onCardFollow, stopFollow, exitLine, nextPage: () => cardNextPage(els.panel),
-    onSheetFollow, archive, ticker,
+    onSheetFollow, archive, ticker, startPreview, onPreviewFollow, onToken, onLayersChange, showMoveCue, opponentTurn,
+    panelHandlers: PANEL_HANDLERS, cardPageSquares: () => cardPageSquares(els.panel),
     openSheet: () => ((state.sheetOpen = true), render()),
   };
 }

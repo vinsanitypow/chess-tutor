@@ -37,7 +37,7 @@ export function statusText(s) {
 
 /**
  * @param {HTMLElement} el
- * @param {{ san: string, color: 'white'|'black' }[]} history
+ * @param {{ san: string, color: 'white'|'black', uci?: string }[]} history
  * @param {number} startFullmove  fullmove number of the first entry
  */
 export function renderMoves(el, history, startFullmove = 1) {
@@ -55,13 +55,19 @@ export function renderMoves(el, history, startFullmove = 1) {
       el.append(row);
       n++;
     }
-    row.append(cell(h.san, i === history.length - 1));
+    row.append(cell(h.san, i === history.length - 1, h.uci));
   });
   if (el.parentElement) el.parentElement.scrollTop = el.parentElement.scrollHeight;
 
-  function cell(text, last = false) {
-    const s = document.createElement('span');
-    s.className = last ? 'mv last' : 'mv';
+  // Each move is a token: tapping it shows the move on the board (main.js listens).
+  function cell(text, last = false, uci = null) {
+    const s = document.createElement(uci ? 'button' : 'span');
+    s.className = `${last ? 'mv last' : 'mv'}${uci ? ' tok tok-mv' : ''}`;
+    if (uci) {
+      /** @type {HTMLButtonElement} */ (s).type = 'button';
+      s.dataset.mv = uci;
+      s.setAttribute('aria-label', `Show the move ${text} on the board`);
+    }
     s.textContent = text;
     return s;
   }

@@ -3,7 +3,12 @@
 // dots show where you are, and the last page carries Next / Continue. While a line
 // plays, its controls replace the card's buttons. Paging is computed from the
 // measured panel (core/pager.js), so a tall phone shows more per page.
+// Squares and moves in the text are tokens (core/tokens.js): tapping one draws its cue
+// on the board; the squares of the page on screen get a faint tint (main.js reads them
+// with cardPageSquares).
 import { paginate } from '../core/pager.js';
+import { segSquares } from '../core/tokens.js';
+import { segsHtml } from './tokens.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -22,7 +27,7 @@ export function renderCard(el, v, h) {
   if (el._pageKey !== pageKey) {
     el._pageKey = pageKey;
     drawPage(el);
-  }
+  } else markActive(el);
   const head = v.line ? v.line.title : v.card.sub;
   if (el._sub.textContent !== head) el._sub.textContent = head;
   const footKey = JSON.stringify([el._page, el._pages.length, v.line, v.card.last, v.status]);
@@ -41,7 +46,14 @@ export function cardNextPage(el) {
 
 function turn(el, d) {
   el._page = Math.max(0, Math.min(el._pages.length - 1, el._page + d));
-  renderCard(el, el._v, el._h);
+  // A tapped token belongs to its page: main.js clears it and renders.
+  if (el._h.onPageTurn) el._h.onPageTurn();
+  else renderCard(el, el._v, el._h);
+}
+
+/** The squares the page on screen names (for their faint tint); [] without a card. */
+export function cardPageSquares(el) {
+  return el._card && el._pageSquares ? el._pageSquares : [];
 }
 
 function build(el, v) {
@@ -66,7 +78,8 @@ function build(el, v) {
     const t = /** @type {HTMLElement} */ (ev.target);
     const b = t.closest('button');
     if (!b) return cardNextPage(el);
-    if (b.dataset.line) el._h.onShowLine(b.dataset.line);
+    if (b.dataset.tok) el._h.onToken?.(el._toks[Number(b.dataset.tok)], el._card.fens ?? {});
+    else if (b.dataset.line) el._h.onShowLine(b.dataset.line);
     else if (b.dataset.follow) el._h.onFollow(Number(b.dataset.follow), b.dataset.name);
   });
   el._foot.addEventListener('click', (ev) => {
@@ -92,7 +105,7 @@ function repaginate(el, avail) {
   const firstShown = el._pages?.[el._page]?.[0] ?? 0;
   const m = document.createElement('div');
   m.className = 'card-page card-measure';
-  m.innerHTML = items.map((it) => itemHtml(it, el._v.chosen)).join('');
+  m.innerHTML = items.map((it) => itemHtml(it, el._v.chosen, [])).join('');
   el._body.append(m);
   const heights = [...m.children].map((c) => /** @type {HTMLElement} */ (c).offsetHeight);
   const gap = parseFloat(getComputedStyle(m).rowGap) || 0;
@@ -106,10 +119,23 @@ function repaginate(el, avail) {
 function drawPage(el) {
   const items = el._card.items;
   const idx = el._pages[el._page] ?? [];
-  el._body.innerHTML = `<div class="card-page">${idx.map((i) => itemHtml(items[i], el._v.chosen)).join('')}</div>`;
+  el._toks = [];
+  el._body.innerHTML = `<div class="card-page">${idx.map((i) => itemHtml(items[i], el._v.chosen, el._toks)).join('')}</div>`;
+  el._pageSquares = segSquares(idx.flatMap((i) => (items[i].segs ?? []).flat()));
+  markActive(el);
 }
 
-function itemHtml(it, chosen) {
+/** Show which token is tapped (`v.activeTok`, the segment object). */
+function markActive(el) {
+  el._body.querySelectorAll('[data-tok]').forEach((b) => b.classList.toggle('on', el._toks[Number(b.dataset.tok)] === el._v.activeTok));
+}
+
+/**
+ * @param {import('../core/cards.js').CardItem} it
+ * @param {string | null} chosen
+ * @param {any[]} toks  token registry for this page (button data-tok = index)
+ */
+function itemHtml(it, chosen, toks) {
   const cls = `item item-${it.kind}${it.cls ? ` ${it.cls}` : ''}`;
   let body;
   if (it.leads) {
@@ -120,7 +146,7 @@ function itemHtml(it, chosen) {
         .join('') +
       '</div>';
   } else {
-    body = it.texts.map((t, i) => `<p>${i === 0 && it.label ? `<b>${esc(it.label)}:</b>` : ''}${esc(t)}</p>`).join('');
+    body = it.texts.map((t, i) => `<p>${i === 0 && it.label ? `<b>${esc(it.label)}:</b>` : ''}${it.segs?.[i] ? segsHtml(it.segs[i], toks) : esc(t)}</p>`).join('');
   }
   const btns = [
     it.line ? `<button type="button" class="show-line" data-line="${esc(it.line)}">Show line</button>` : '',

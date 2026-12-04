@@ -11,13 +11,14 @@
  *   mode: 'free' | 'practice',   // free play, or practice an opening (core/practice.js)
  *   opponentBook: boolean,       // the opponent plays book moves while in book
  *   bookHints: boolean,          // arrows for the player's book moves
+ *   showNextMove: boolean,       // a dashed arrow for the next move of a followed line
  * }} Settings
  */
 
 /** @type {Settings} */
 export const DEFAULT_SETTINGS = Object.freeze({
   askWhy: true, askPrediction: true, when: 'every', skill: 5, debug: false,
-  mode: 'free', opponentBook: true, bookHints: false,
+  mode: 'free', opponentBook: true, bookHints: false, showNextMove: true,
 });
 
 export const SETTINGS_KEY = 'chess-tutor:settings:v1';
@@ -39,7 +40,7 @@ export function parseSettings(raw) {
   }
   const s = { ...DEFAULT_SETTINGS };
   if (!o || typeof o !== 'object') return s;
-  for (const k of /** @type {const} */ (['askWhy', 'askPrediction', 'debug', 'opponentBook', 'bookHints'])) {
+  for (const k of /** @type {const} */ (['askWhy', 'askPrediction', 'debug', 'opponentBook', 'bookHints', 'showNextMove'])) {
     if (typeof o[k] === 'boolean') s[k] = o[k];
   }
   if (o.when === 'every' || o.when === 'critical') s.when = o.when;

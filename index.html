@@ -19,6 +19,7 @@
       <header class="topbar">
         <button id="opening-name" class="tb-name" type="button" aria-describedby="name-full"></button>
         <button id="follow-stop" class="tb-icon" type="button" aria-label="Stop following this line" hidden>✕</button>
+        <button id="layers-toggle" class="tb-icon" type="button" aria-label="Board layers" title="Board layers" aria-expanded="false" aria-controls="layers"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m2 12 10 5 10-5M2 16l10 5 10-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button>
         <button id="undo" class="tb-icon" type="button" aria-label="Undo" title="Undo" disabled>↶</button>
         <button id="settings-toggle" class="tb-icon" type="button" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="settings">⚙</button>
       </header>
@@ -37,6 +38,11 @@
           <ol id="moves" class="moves"></ol>
         </section>
       </div>
+    </div>
+
+    <div id="layers" class="overlay layers-sheet" role="dialog" aria-label="Board layers" hidden>
+      <div class="overlay-head"><strong>Board layers</strong><button type="button" data-close>Close</button></div>
+      <div class="overlay-body"><div id="layers-form" class="settings layers-form"></div></div>
     </div>
 
     <div id="settings" class="overlay" role="dialog" aria-label="Settings" hidden>

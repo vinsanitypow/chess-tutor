@@ -6,10 +6,12 @@
 // line's next move while the game is on the line's path; after the target (the
 // line's last position) it plays book moves inside the target's subtree, then
 // Stockfish once out of book.
-import { pickBookMove, bookKey } from './openings.js';
+import { pickBookMove, bookKey, shortName } from './openings.js';
 import { stillInBook } from './phase.js';
 import { sanLabel } from './notation.js';
+import { mv } from './tokens.js';
 import { uciToSan, START_FEN } from './game.js';
+import { lineFrames } from './line.js';
 
 /**
  * @typedef {import('./openings.js').Book} Book
@@ -76,6 +78,8 @@ export function practiceDeviation(line, game, ply) {
     played: h.san,
     fen: h.fenBefore,
     text: `You left the ${line.name} line here: it continues with ${sanLabel(san, h.color)}.`,
+    // The same with the continuation as a move token (tap: its arrow on the board).
+    marked: `You left the ${line.name} line here: it continues with ${mv(san, h.color, path[ply])}.`,
   };
 }
 
@@ -129,4 +133,79 @@ export function bookHints(book, game, practice = null) {
     return [arrow(practice.line.uci[game.history.length], 'green')];
   }
   return book.bookMoves(fenOf(game)).slice(0, 3).map((m, i) => arrow(m.uci, i === 0 ? 'green' : 'paleGreen'));
+}
+
+/** Plies a preview plays at most ("…and continues" after that). */
+export const PREVIEW_PLIES = 12;
+/** Opponent moves a preview's cooperation sentence names at most. */
+const NEEDS_MAX = 3;
+
+/**
+ * A preview of named line `index` from the current position: the book's route to its
+ * end (the moves still needed), the first PREVIEW_PLIES of them for the line player, and
+ * the opponent's moves the line needs. Captures (recaptures, mostly) are left out of
+ * that sentence: the opponent's real choices are the quiet moves. Null when the line
+ * can't be reached from here.
+ * "The Dragon needs White to play 2.Nf3, 3.d4 and 5.Nc3. Your opponent will steer there
+ * if you follow it."
+ * @param {Book} book
+ * @param {GameLike} game
+ * @param {number} index
+ * @param {'white' | 'black'} you
+ */
+export function previewLine(book, game, index, you) {
+  if (!fromStart(game)) return null;
+  const start = fenOf(game);
+  const route = book.routeTo(start, index);
+  if (!route) return null;
+  const l = book.line(index);
+  const all = lineFrames(start, route, route.length);
+  const parts = start.split(' ');
+  let color = parts[1] === 'b' ? 'black' : 'white';
+  let n = Number(parts[5]) || 1;
+  const needs = [];
+  all.san.forEach((san, i) => {
+    if (color !== you && !san.includes('x')) needs.push({ uci: all.uci[i], san, color, moveNo: n });
+    if (color === 'black') n++;
+    color = color === 'white' ? 'black' : 'white';
+  });
+  const short = shortName(l.name);
+  const them = you === 'white' ? 'Black' : 'White';
+  const named = needs.slice(0, NEEDS_MAX).map((m) => mv(m.san, m.color, m.uci, m.moveNo));
+  const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named.join('');
+  const coop = needs.length
+    ? `The ${short} needs ${them} to play ${list}${needs.length > NEEDS_MAX ? ' (and more)' : ''}. Your opponent will steer there if you follow it.`
+    : null;
+  return {
+    index,
+    name: l.name,
+    short,
+    start,
+    uci: all.uci.slice(0, PREVIEW_PLIES),
+    san: all.san.slice(0, PREVIEW_PLIES),
+    total: all.uci.length,
+    more: all.uci.length > PREVIEW_PLIES,
+    needs,
+    /** Marked text (core/tokens.js): the opponent's moves are tappable. */
+    coop,
+  };
+}
+
+/**
+ * The player's next move in a followed (or practised) line, for the next-move arrow:
+ * the path's next move while on it, else (at or past its target, still in book) the
+ * most popular book move, which stays inside the target's subtree. Null when it isn't
+ * the player's turn, the line was left, or the book has nothing.
+ * @param {Book | null} book
+ * @param {GameLike} game
+ * @param {{ line: BookLine, offPath: boolean, color: 'white' | 'black' } | null} practice
+ */
+export function nextLineMove(book, game, practice) {
+  if (!book || !practice || practice.offPath || !fromStart(game)) return null;
+  const turn = fenOf(game).split(' ')[1] === 'b' ? 'black' : 'white';
+  if (turn !== practice.color) return null;
+  const st = practiceStatus(practice.line, game);
+  if (st === 'on-path') return practice.line.uci[game.history.length];
+  if (st !== 'reached' || !stillInBook(book, game, practice.line.uci.length)) return null;
+  return book.bookMoves(fenOf(game))[0]?.uci ?? null;
 }

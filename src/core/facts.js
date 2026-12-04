@@ -300,6 +300,9 @@ function effectFacts(before, after, mover, mv, castle, attackList, castlePrep) {
         list.push({
           kind: 'stops-break', square: sq, san: sq, color: enemy, role: 'pawn',
           attackers: attackersOf(p, to, mover).size(), defenders: attackersOf(p, to, enemy).size(),
+          // The same attackers by square (the board cue shows them as arrows).
+          attackedBy: names(attackersOf(p, to, mover)), defendedBy: names(attackersOf(p, to, enemy)),
+          from: makeSquare(psq),
         });
       }
     }
@@ -663,13 +666,14 @@ export function moveFacts(posBefore, uciMove, analysis, opts = {}) {
     mate: { before: mateFor(evalBefore, mover), after: mateFor(evalAfter, mover) },
     // The opponent's best line after the move, net material counted from before it
     // (PV_PLIES of the reply). Used by the win-material grade.
-    line: { material: netLine.material, captures: netLine.captures, san: replyLine.san },
+    line: { material: netLine.material, captures: netLine.captures, san: replyLine.san, uci: replyLine.uci },
     refutation:
       classification !== 'best' && classification !== 'good' && replyLine.san.length
         ? {
             replyUci: replyLine.uci[0],
             replySan: replyLine.san[0],
             line: replyLine.san,
+            lineUci: replyLine.uci,
             material: netLine.material,
             captures: netLine.captures,
             mated: scoreWinPct(evalAfter, mover) === 0 && 'mate' in evalAfter,

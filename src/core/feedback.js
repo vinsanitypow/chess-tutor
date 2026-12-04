@@ -5,7 +5,8 @@ import { scoreToText } from './uci.js';
 import { TAG_LABELS } from './grade.js';
 import { fasterMate } from './facts.js';
 import { LOSS_MISTAKE } from './assess.js';
-import { sanLabel, sanSeq, otherColor } from './notation.js';
+import { sanLabel, otherColor } from './notation.js';
+import { sq, mv, mvSeq, plain, finalizeTexts, fenAfterMove } from './tokens.js';
 
 const MARK = { confirmed: '✓', partly: '~', 'not-true': '✗', 'n/a': '' };
 
@@ -44,8 +45,12 @@ function pieces(roles, owner = null) {
     });
   return list(parts);
 }
-const enemyAt = (p) => `the ${p.role} on ${p.square}`;
-const ownAt = (p) => `your ${p.role} on ${p.square}`;
+// Squares are tokens (core/tokens.js); `at`: the position the sentence is about.
+const enemyAt = (p, at) => `the ${p.role} on ${sq(p.square, { at })}`;
+const ownAt = (p, at) => `your ${p.role} on ${sq(p.square, { at })}`;
+const ownAtPos = ownAt;
+/** A list of squares as tokens. */
+const sqs = (xs, o) => xs.map((x) => sq(x, o));
 
 /** "a, b and c" */
 function list(items) {
@@ -60,7 +65,7 @@ function orList(items) {
 }
 
 /** Book moves as "…Nf6" / "Nf3" (chess notation: Black's moves get "…"). */
-const bookSans = (moves, color) => moves.map((m) => sanLabel(m.san, color));
+const bookSans = (moves, color) => moves.map((m) => mv(m.san, color, m.uci));
 const movesWord = (n) => (n === 1 ? '1 move' : `${n} moves`);
 
 /**
@@ -86,7 +91,7 @@ function describeGain(captures, side, owner = null) {
 
 const pct = (x) => `${Math.round(x)}%`;
 /** "Nxd4", or "Nc3 and then Bxc4" when the capture comes later in the best line (`color`: the player). */
-const winWith = (m, color) => (m.firstSan ? `${sanLabel(m.firstSan, color)} and then ${sanLabel(m.winSan, color)}` : sanLabel(m.winSan, color));
+const winWith = (m, color) => (m.firstSan ? `${mv(m.firstSan, color, m.firstUci)} and then ${mv(m.winSan, color, m.winUci)}` : mv(m.winSan, color, m.winUci));
 const points = (n) => (Math.abs(n) === 1 ? 'one point' : `${NUMBER[Math.abs(n)] ?? Math.abs(n)} points`);
 
 
@@ -102,25 +107,29 @@ function scoreText(score) {
 const TIMES = ['not', 'once', 'twice', 'three times', 'four times'];
 const times = (n) => TIMES[n] ?? `${n} times`;
 
-/** One effect as a verb phrase ("covers e5 and d4"), or null. */
+/** A stopped pawn break as a square token whose cue is the break's attackers and defenders. */
+const breakTok = (b) =>
+  sq(b.square, { side: b.color, att: b.attackedBy ?? [], def: b.defendedBy ?? [], label: sanLabel(b.san, b.color), at: b.at });
+
+/** One effect as a verb phrase ("covers e5 and d4"), or null. `x.at` / `x.mover`: token context. */
 function effectPhrase(x) {
   switch (x.kind) {
     case 'defends-threatened':
     case 'defends':
-      return `defends your ${x.role} on ${x.square}`;
+      return `defends your ${x.role} on ${sq(x.square, { at: x.at })}`;
     case 'stops-break':
-      return `makes ${sanLabel(x.san, x.color)} harder`;
+      return `makes ${breakTok(x)} harder`;
     case 'guards':
       // SEE says the jump loses the piece, not that it is illegal: "can't safely".
-      return `covers ${x.square}, so their ${x.piece.role} can’t safely ${x.piece.role === 'knight' ? 'jump' : 'go'} there to hit ${x.target.square}`;
+      return `covers ${sq(x.square, { side: x.mover, at: x.at })}, so their ${x.piece.role} can’t safely ${x.piece.role === 'knight' ? 'jump' : 'go'} there to hit ${sq(x.target.square, { at: x.at })}`;
     case 'attacks':
-      return x.real ? `attacks the ${x.role} on ${x.square}` : `puts pressure on the ${x.role} on ${x.square}`;
+      return x.real ? `attacks the ${x.role} on ${sq(x.square, { at: x.at })}` : `puts pressure on the ${x.role} on ${sq(x.square, { at: x.at })}`;
     case 'center':
-      return x.squares.length ? `covers ${list(x.squares)}` : null;
+      return x.squares.length ? `covers ${list(sqs(x.squares, { side: x.mover, at: x.at }))}` : null;
     case 'castle':
       return `clears the way to castle ${x.side}`;
     case 'opens':
-      return `opens the ${x.line === 'diagonal' ? 'diagonal' : x.line === 'file' ? `${x.file}-file` : 'rank'} for your ${x.role} on ${x.square}`;
+      return `opens the ${x.line === 'diagonal' ? 'diagonal' : x.line === 'file' ? `${x.file}-file` : 'rank'} for your ${x.role} on ${sq(x.square, { at: x.at })}`;
   }
   return null;
 }
@@ -128,16 +137,17 @@ function effectPhrase(x) {
 /**
  * The top `n` effects (core/facts.js effects, already in priority order), minus the
  * kinds in `skip`. A central square named by a stopped break isn't repeated as
- * "covers".
+ * "covers". `ctx`: the tokens' position ('after' the player's move, 'best' for the
+ * better move) and the mover.
  */
-function topEffects(fx, n = 2, skip = []) {
+function topEffects(fx, n = 2, skip = [], ctx = {}) {
   if (!fx) return [];
   const out = [];
   const named = new Set();
   for (const e of fx.list) {
     if (skip.includes(e.kind)) continue;
-    let x = e;
-    if (e.kind === 'center') x = { ...e, squares: e.squares.filter((q) => !named.has(q)) };
+    let x = { ...e, at: ctx.at, mover: ctx.mover };
+    if (e.kind === 'center') x = { ...x, squares: e.squares.filter((q) => !named.has(q)) };
     const phrase = effectPhrase(x);
     if (!phrase) continue;
     if (e.kind === 'stops-break' || e.kind === 'guards') named.add(e.square);
@@ -152,11 +162,13 @@ function breakDetail(top) {
   const b = top.find((t) => t.effect.kind === 'stops-break')?.effect;
   if (!b) return '';
   const def = b.defenders ? `defended ${times(b.defenders)}` : 'not defended';
-  return ` ${sanLabel(b.san, b.color)} would be attacked ${times(b.attackers)} and ${def}.`;
+  return ` ${breakTok(b)} would be attacked ${times(b.attackers)} and ${def}.`;
 }
 
 /** "covers e5 and d4, and clears the way to castle kingside" */
-const joinEffects = (top) => top.map((t) => t.phrase).join(top.some((t) => t.phrase.includes(',')) ? ', and ' : ' and ');
+const joinEffects = (top) => top.map((t) => t.phrase).join(top.some((t) => plain(t.phrase).includes(',')) ? ', and ' : ' and ');
+/** The effects context of the player's move. */
+const own = (f) => ({ at: 'after', mover: f.move.color });
 
 // ---------- tag lines ----------
 
@@ -164,54 +176,54 @@ const joinEffects = (top) => top.map((t) => t.phrase).join(top.some((t) => t.phr
 const TAG_TEXT = {
   // develop
   developed: (x, f) => {
-    const top = topEffects(f.effects);
-    if (!top.length) return `the ${x.role} is out, but it doesn’t do much from ${x.to} yet.`;
-    return `from ${x.to} the ${x.role} ${joinEffects(top)}.${breakDetail(top)}`;
+    const top = topEffects(f.effects, 2, [], own(f));
+    if (!top.length) return `the ${x.role} is out, but it doesn’t do much from ${sq(x.to)} yet.`;
+    return `from ${sq(x.to)} the ${x.role} ${joinEffects(top)}.${breakDetail(top)}`;
   },
   'castled-rook': () => 'castling brings your rook toward the center, but no knight or bishop came out.',
-  'rook-open-file': (x) => `on ${x.to} the rook has an open file, but no knight or bishop came out.`,
-  'opens-diagonal': (x) => `this opens a diagonal for your bishop on ${x.square}, but no knight or bishop came out yet.`,
+  'rook-open-file': (x) => `on ${sq(x.to)} the rook has an open file, but no knight or bishop came out.`,
+  'opens-diagonal': (x) => `this opens a diagonal for your bishop on ${sq(x.square)}, but no knight or bishop came out yet.`,
   'already-developed': (x) => `this ${x.role} was already out, so no new piece is developed.`,
   'no-development': () => 'no knight or bishop left its starting square.',
   // king safety
-  castled: (x) => `your king is tucked away on ${x.to}.`,
+  castled: (x) => `your king is tucked away on ${sq(x.to)}.`,
   'out-of-check': () => 'you got out of check, which you had to do, but you haven’t castled.',
   'king-walk': (x) =>
-    `your king wasn’t in danger on ${x.from}, so this doesn’t make it safer` +
+    `your king wasn’t in danger on ${sq(x.from, { at: 'before' })}, so this doesn’t make it safer` +
     (x.rightsLost.length ? ', and now you can’t castle any more.' : '.'),
-  'king-unchanged': (x) => `your king on ${x.square} didn’t move and you weren’t in check.`,
+  'king-unchanged': (x) => `your king on ${sq(x.square)} didn’t move and you weren’t in check.`,
   // win material
   'capture-winning': (x) =>
     x.free
-      ? `this wins the ${x.captured} on ${x.square}, and your ${x.role} can’t be taken back.`
-      : `this wins the ${x.captured} on ${x.square}: the exchange there comes out in your favour.`,
+      ? `this wins the ${x.captured} on ${sq(x.square)}, and your ${x.role} can’t be taken back.`
+      : `this wins the ${x.captured} on ${sq(x.square)}: the exchange there comes out in your favour.`,
   'capture-sacrifice': (x) =>
-    `you gave up material on ${x.square}, but Stockfish still rates this move as ${x.classification}. The position makes up for it.`,
+    `you gave up material on ${sq(x.square)}, but Stockfish still rates this move as ${x.classification}. The position makes up for it.`,
   'line-wins': (x) => {
     const gain = describeGain(x.captures, x.color);
-    const line = sanSeq(x.san, otherColor(x.color));
+    const line = mvSeq(x.san, otherColor(x.color), x.uci);
     return gain
       ? `Stockfish’s best line wins ${gain} for you: ${line}.`
       : `Stockfish’s best line comes out ahead in material for you: ${line}.`;
   },
   'attack-no-gain': (x) =>
     `you attack ${list(x.targets.slice(0, 2).map(enemyAt))}, but ${x.engine ? 'Stockfish’s best line doesn’t win material from it' : 'nothing is won yet'}.`,
-  'capture-even-only': (x) => `${x.role} for ${x.captured} on ${x.square} is an even trade, not a material win.`,
-  'capture-losing': (x) => `the ${x.captured} on ${x.square} is worth less than your ${x.role}, and it can be taken back.`,
+  'capture-even-only': (x) => `${x.role} for ${x.captured} on ${sq(x.square)} is an even trade, not a material win.`,
+  'capture-losing': (x) => `the ${x.captured} on ${sq(x.square)} is worth less than your ${x.role}, and it can be taken back.`,
   'no-gain': () => 'this move doesn’t win any material.',
   // trade
-  'trade-even': (x) => `${x.role} for ${x.captured} on ${x.square}.`,
+  'trade-even': (x) => `${x.role} for ${x.captured} on ${sq(x.square)}.`,
   'trade-close': (x) =>
-    `${x.role} for ${x.captured} on ${x.square}, but not quite even: you come out ${points(x.net)} ${x.net > 0 ? 'ahead' : 'behind'}.`,
+    `${x.role} for ${x.captured} on ${sq(x.square)}, but not quite even: you come out ${points(x.net)} ${x.net > 0 ? 'ahead' : 'behind'}.`,
   'trade-uneven': (x) =>
-    `${x.role} for ${x.captured} on ${x.square} is no even trade: you come out ${points(x.net)} ${x.net > 0 ? 'ahead' : 'behind'}.`,
+    `${x.role} for ${x.captured} on ${sq(x.square)} is no even trade: you come out ${points(x.net)} ${x.net > 0 ? 'ahead' : 'behind'}.`,
   'trade-offered': (x) =>
     x.role === x.theirRole
-      ? `you offer to trade ${x.role}s; their ${x.theirRole} on ${x.theirSquare} can take yours on ${x.square} evenly.`
-      : `you offer a trade; their ${x.theirRole} on ${x.theirSquare} can take your ${x.role} on ${x.square} evenly.`,
-  'pawn-tension': (x) => `this creates pawn tension; they can trade on ${x.square} if they want.`,
+      ? `you offer to trade ${x.role}s; their ${x.theirRole} on ${sq(x.theirSquare)} can take yours on ${sq(x.square)} evenly.`
+      : `you offer a trade; their ${x.theirRole} on ${sq(x.theirSquare)} can take your ${x.role} on ${sq(x.square)} evenly.`,
+  'pawn-tension': (x) => `this creates pawn tension; they can trade on ${sq(x.square)} if they want.`,
   'no-trade': () => 'this move doesn’t capture anything or offer a trade.',
-  'king-capture': (x) => `a king can’t be taken back, so winning the ${x.captured} on ${x.square} is no trade.`,
+  'king-capture': (x) => `a king can’t be taken back, so winning the ${x.captured} on ${sq(x.square)} is no trade.`,
   // attack
   fork: (x) => `you attack ${list(x.targets.map(enemyAt))} at once.`,
   'real-attack': (x) => `you now attack ${list(x.targets.slice(0, 2).map(enemyAt))}.`,
@@ -233,33 +245,33 @@ const TAG_TEXT = {
   'nothing-threatened': () => 'nothing was under threat, and no piece gained a defender.',
   // escape
   escaped: (x, f) => {
-    if (x.role === 'king') return `your king is out of check on ${x.to}.`;
-    const top = topEffects(f.effects, 1);
-    return `the ${x.role} is safe on ${x.to}${top.length ? `, and there it ${top[0].phrase}` : ''}.`;
+    if (x.role === 'king') return `your king is out of check on ${sq(x.to)}.`;
+    const top = topEffects(f.effects, 1, [], own(f));
+    return `the ${x.role} is safe on ${sq(x.to)}${top.length ? `, and there it ${top[0].phrase}` : ''}.`;
   },
-  'still-en-prise': (x) => `on ${x.to} the ${x.role} can still be taken.`,
-  'was-protected': (x) => `your ${x.role} on ${x.from} was attacked but safely protected, so it wasn’t in danger.`,
-  'not-threatened': (x) => `your ${x.role} on ${x.from} wasn’t under threat.`,
+  'still-en-prise': (x) => `on ${sq(x.to)} the ${x.role} can still be taken.`,
+  'was-protected': (x) => `your ${x.role} on ${sq(x.from, { at: 'before' })} was attacked but safely protected, so it wasn’t in danger.`,
+  'not-threatened': (x) => `your ${x.role} on ${sq(x.from, { at: 'before' })} wasn’t under threat.`,
   // check
-  check: (x, f) => (x.mate ? `${sanLabel(x.san, f.move.color)} is checkmate!` : `${sanLabel(x.san, f.move.color)} gives check.`),
+  check: (x, f) => (x.mate ? `${mv(x.san, f.move.color, x.uci)} is checkmate!` : `${mv(x.san, f.move.color, x.uci)} gives check.`),
   'no-check': () => 'this move doesn’t give check.',
   // gut
   gut: () => 'noted. No grade for this one, but it counts in your stats later.',
   // center
   'center-occupy': (x, f) => {
     const covers = x.gained.filter((s) => s !== x.square);
-    const head = `from ${x.square} the ${x.role} holds the center${covers.length ? ` and covers ${list(covers)}` : ''}.`;
-    const more = topEffects(f.effects, 1, ['center', 'stops-break'])[0];
+    const head = `from ${sq(x.square)} the ${x.role} holds the center${covers.length ? ` and covers ${list(sqs(covers, { side: f.move.color }))}` : ''}.`;
+    const more = topEffects(f.effects, 1, ['center', 'stops-break'], own(f))[0];
     return more ? `${head} It also ${more.phrase}.` : head;
   },
-  'center-control': (x) => `this adds control of ${list(x.gained)}.`,
-  'center-ring': (x) =>
-    `this move adds control of ${list(x.ring.slice(0, 3))} around the center, but not of the four center squares themselves.`,
+  'center-control': (x, f) => `this adds control of ${list(sqs(x.gained, { side: f.move.color }))}.`,
+  'center-ring': (x, f) =>
+    `this move adds control of ${list(sqs(x.ring.slice(0, 3), { side: f.move.color }))} around the center, but not of the four center squares themselves.`,
   'no-center': () => 'this move adds no control of the four center squares or the squares around them.',
   // prepare castling ('castled' is shared with king safety)
   'castle-clear': (x) => `this clears the way to castle ${x.side}.`,
   'castle-partly': (x) =>
-    `one more square is clear, but ${x.remaining.length > 1 ? 'pieces on' : 'a piece on'} ${list(x.remaining)} ${x.remaining.length > 1 ? 'are' : 'is'} still in the way of castling ${x.side}.`,
+    `one more square is clear, but ${x.remaining.length > 1 ? 'pieces on' : 'a piece on'} ${list(sqs(x.remaining))} ${x.remaining.length > 1 ? 'are' : 'is'} still in the way of castling ${x.side}.`,
   'castle-no-rights': () => 'you can’t castle any more, so there is nothing to prepare.',
   'castle-not-cleared': () => 'this move doesn’t clear any square you need to castle.',
   // follow the opening
@@ -283,9 +295,9 @@ const TAG_TEXT = {
  */
 function effectsText(facts) {
   const fx = facts.effects;
-  const top = topEffects(fx);
+  const top = topEffects(fx, 2, [], own(facts));
   if (!top.length) return null;
-  return `From ${fx.square} the ${fx.role} ${joinEffects(top)}.${breakDetail(top)}`;
+  return `From ${sq(fx.square)} the ${fx.role} ${joinEffects(top)}.${breakDetail(top)}`;
 }
 
 function tagLine(grade, facts) {
@@ -294,6 +306,9 @@ function tagLine(grade, facts) {
   const body = TAG_TEXT[grade.fact.kind](grade.fact, facts);
   return { tag: grade.tag, grade: grade.grade, label: `${label}${mark ? ` ${mark}` : ''}`, body, text: `${label}${mark ? ` ${mark}` : ''}: ${body}`, muted: false };
 }
+
+/** Upper-case the first letter of a text that may start with a token (left as it is). */
+const capitalize = (t) => (/^[a-z]/.test(t) ? `${t[0].toUpperCase()}${t.slice(1)}` : t);
 
 /**
  * The tag result on a mistake/blunder card: one muted line, no ✓/✗/~ mark.
@@ -304,7 +319,7 @@ function mutedTagLine(grade, facts) {
   const said = label.toLowerCase();
   const body = TAG_TEXT[grade.fact.kind](grade.fact, facts);
   // Two sentences, so neither runs long on a phone.
-  const text = grade.tag === 'gut' ? `You said: ${said}.` : `You said: ${said}. ${body[0].toUpperCase()}${body.slice(1)}`;
+  const text = grade.tag === 'gut' ? `You said: ${said}.` : `You said: ${said}. ${capitalize(body)}`;
   return { tag: grade.tag, grade: grade.grade, label: '', body: text, text, muted: true };
 }
 
@@ -314,20 +329,20 @@ function mutedTagLine(grade, facts) {
 const MISSED_TEXT = {
   'hanging-new': (m, mover) => ({
     prefix: 'Missed',
-    body: `${ownAt(m)} can now be taken, and after ${sanLabel(m.captureSan, otherColor(mover))} you lose it.`,
+    body: `${ownAt(m)} can now be taken, and after ${mv(m.captureSan, otherColor(mover), m.captureUci)} you lose it.`,
   }),
   'hanging-ignored': (m, mover) => ({
     prefix: 'Missed',
-    body: `${ownAt(m)} was already under attack and still is: after ${sanLabel(m.captureSan, otherColor(mover))} you lose it.`,
+    body: `${ownAt(m)} was already under attack and still is: after ${mv(m.captureSan, otherColor(mover), m.captureUci)} you lose it.`,
   }),
   'missed-win': (m, mover) => ({
     prefix: 'Missed',
-    body: `you could have won ${enemyAt(m)} with ${winWith(m, mover)}.`,
+    body: `you could have won ${enemyAt(m, 'before')} with ${winWith(m, mover)}.`,
   }),
   fork: (m) => ({ prefix: 'Also', body: `this move attacks ${list(m.targets.map(enemyAt))} at once (a fork).` }),
-  check: (m, mover) => ({ prefix: 'Also', body: m.mate ? `${sanLabel(m.san, mover)} is checkmate.` : `${sanLabel(m.san, mover)} gives check.` }),
+  check: (m, mover) => ({ prefix: 'Also', body: m.mate ? `${mv(m.san, mover, m.uci)} is checkmate.` : `${mv(m.san, mover, m.uci)} gives check.` }),
   capture: (m) => ({ prefix: 'Also', body: `this move takes ${enemyAt(m)}.` }),
-  trade: (m) => ({ prefix: 'Also', body: `this move is an even trade: your ${m.role} for the ${m.captured} on ${m.square}.` }),
+  trade: (m) => ({ prefix: 'Also', body: `this move is an even trade: your ${m.role} for the ${m.captured} on ${sq(m.square)}.` }),
   attack: (m) => ({ prefix: 'Also', body: `this move attacks ${list(m.targets.slice(0, 2).map(enemyAt))}.` }),
   'castling-rights': (m) => ({
     prefix: 'Note',
@@ -354,36 +369,38 @@ function betterText(best) {
   // A capture is a reason by itself, even when the line nets nothing (otherwise
   // "Better was Nxe5." would come out bare).
   const c = best.move.capture;
-  if (c && !wins && !best.mates) reasons.push(`takes ${enemyAt(c)}`);
+  if (c && !wins && !best.mates) reasons.push(`takes ${enemyAt(c, 'before')}`);
   let attackSaid = false;
-  if (best.fork) reasons.push(`attacks ${list(best.fork.targets.map(enemyAt))} at once`);
+  const atBest = (p) => enemyAt(p, 'best');
+  if (best.fork) reasons.push(`attacks ${list(best.fork.targets.map(atBest))} at once`);
   else if (best.move.check) reasons.push('gives check');
   else {
     const real = best.attacks.filter((a) => a.real);
-    if (real.length) reasons.push(`attacks ${list(real.slice(0, 2).map(enemyAt))}`);
+    if (real.length) reasons.push(`attacks ${list(real.slice(0, 2).map(atBest))}`);
     attackSaid = real.length > 0;
   }
   if (best.escape.escaped && best.move.role !== 'king') reasons.push(`gets your ${best.move.role} out of danger`);
-  if (best.saved.length) reasons.push(`protects ${list(best.saved.slice(0, 2).map(ownAt))}`);
+  if (best.saved.length) reasons.push(`protects ${list(best.saved.slice(0, 2).map((p) => ownAt(p, 'best')))}`);
   if (best.king.castled) reasons.push('castles');
   // Then what the move does from its new square (the same effects as the tag lines).
   const saved = new Set(best.saved.map((p) => p.square));
   const skip = attackSaid || best.fork ? ['attacks'] : [];
-  for (const t of topEffects(best.effects, 3, skip)) {
+  for (const t of topEffects(best.effects, 3, skip, { at: 'best', mover: best.move.color })) {
     if (reasons.length >= 2) break;
     if (t.effect.kind.startsWith('defends') && saved.has(t.effect.square)) continue;
     reasons.push(t.phrase);
   }
   if (best.development.developed && reasons.length < 2) reasons.push(`develops your ${best.move.role}`);
   const why = reasons.slice(0, 2);
-  const san = sanLabel(best.san, best.move.color);
+  const san = mv(best.san, best.move.color, best.uci);
   return why.length ? `Better was ${san}: it ${list(why)}.` : `Better was ${san}.`;
 }
 
 function refutationText(r, engine, mover) {
   const enemy = otherColor(mover);
-  const sanLine = sanSeq(r.line, enemy);
-  const head = r.line.length > 1 ? `After ${sanLabel(r.replySan, enemy)}, the line runs ${sanLine}` : `After ${sanLabel(r.replySan, enemy)}`;
+  const sanLine = mvSeq(r.line, enemy, r.lineUci);
+  const reply = mv(r.replySan, enemy, r.replyUci);
+  const head = r.line.length > 1 ? `After ${reply}, the line runs ${sanLine}` : `After ${reply}`;
   if (r.mated) return { sanLine, text: `${head}, and it leads to checkmate.` };
   if (r.material < 0) {
     // Counted from before the player's move, so "your queen for a pawn" nets out.
@@ -420,15 +437,18 @@ function shapeBuilder() {
 export const WHY_FALLBACK = 'The problem only shows a few moves deep. Watch Stockfish’s line.';
 
 function hangingWhy(h, enemy) {
-  const s = sanLabel(h.captureSan, enemy);
-  if (h.status === 'ignored') return `Your ${h.role} on ${h.square} was already under attack and still isn’t safe; ${s} takes it.`;
-  if (!h.defenders) return `Your ${h.role} on ${h.square} is left undefended; ${s} takes it.`;
-  return `Your ${h.role} on ${h.square} isn’t defended well enough; ${s} wins it.`;
+  const s = mv(h.captureSan, enemy, h.captureUci);
+  const at = sq(h.square);
+  if (h.status === 'ignored') return `Your ${h.role} on ${at} was already under attack and still isn’t safe; ${s} takes it.`;
+  if (!h.defenders) return `Your ${h.role} on ${at} is left undefended; ${s} takes it.`;
+  return `Your ${h.role} on ${at} isn’t defended well enough; ${s} wins it.`;
 }
 
 /** Step 2: the strongest fact of the refutation's first move, or null. */
 function replyWhy(rep, longLoss, enemy) {
-  const s = sanLabel(rep.san, enemy);
+  const s = mv(rep.san, enemy, rep.uci);
+  // The reply's facts are about the position after it.
+  const ownAt = (p) => ownAtPos(p, 'reply');
   if (rep.mate) return { kind: 'mate', text: `${s} is checkmate.` };
   if (rep.fork && rep.fork.length >= 2) {
     const others = rep.fork.filter((t) => t.role !== 'king');
@@ -459,6 +479,11 @@ function replyWhy(rep, longLoss, enemy) {
  * @returns {{ step: 1 | 2 | 3 | 4 | 5, kind: string, lines: string[], autoplay: boolean } | null}
  */
 export function whyChain(facts) {
+  return finalizeTexts(whyRaw(facts), {});
+}
+
+/** whyChain with its texts still marked (core/tokens.js). */
+function whyRaw(facts) {
   const e = facts.engine;
   if (!e || e.decided) return null;
   const severity = SEVERITY[e.classification];
@@ -475,7 +500,7 @@ export function whyChain(facts) {
   if (h) return { ...out(1, 'hanging', [hangingWhy(h, enemy)]), mark: { square: h.square, uci: h.captureUci, brush: 'red' } };
 
   const mw = facts.missedWins.find((m) => m.confirmed);
-  const missedText = mw && `You could have won ${enemyAt(mw)} with ${winWith(mw, facts.move.color)} instead.`;
+  const missedText = mw && `You could have won ${enemyAt(mw, 'before')} with ${winWith(mw, facts.move.color)} instead.`;
   const missedWhy = () => ({ ...out(3, 'missed-win', [missedText]), mark: { square: mw.square, uci: mw.firstUci ?? mw.winUci, brush: 'green' } });
   if (mw && !(long && long.material < 0)) return missedWhy();
 
@@ -550,11 +575,11 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
         winBefore: e.evalBefore.winPct,
         winAfter: e.evalAfter.winPct,
         loss: e.loss,
-        text: `${CLASS_LABELS[e.classification]}: ${sanLabel(facts.move.san, mover)}. Your winning chances: ${pct(e.evalBefore.winPct)} → ${pct(e.evalAfter.winPct)}.`,
+        text: `${CLASS_LABELS[e.classification]}: ${mv(facts.move.san, mover, facts.move.uci)}. Your winning chances: ${pct(e.evalBefore.winPct)} → ${pct(e.evalAfter.winPct)}.`,
       }
-    : { classification: null, label: 'No engine verdict', evalBefore: '—', evalAfter: '—', loss: null, text: `${sanLabel(facts.move.san, mover)}: no engine verdict for this move.` };
+    : { classification: null, label: 'No engine verdict', evalBefore: '—', evalAfter: '—', loss: null, text: `${mv(facts.move.san, mover, facts.move.uci)}: no engine verdict for this move.` };
 
-  const why = book ? null : whyChain(facts);
+  const why = book ? null : whyRaw(facts);
   // Mistakes and blunders (and inaccuracies) lead with Why; on mistakes and blunders
   // the tag result shrinks to one muted line.
   const whyFirst = severity >= 1;
@@ -586,7 +611,7 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
   // (Likewise the effects line of a move without a tag.)
   const saysAlready = [...tagLines.filter((l) => !l.muted).map((l) => l.body), ...(effects && !grades.length ? [effectsText(facts) ?? ''] : [])];
   const tagSays = (m) =>
-    (m.kind === 'attack' || m.kind === 'fork') && m.targets.every((t) => saysAlready.some((b) => b.includes(`${t.role} on ${t.square}`)));
+    (m.kind === 'attack' || m.kind === 'fork') && m.targets.every((t) => saysAlready.some((b) => plain(b).includes(`${t.role} on ${t.square}`)));
   const shown = missedItems.filter(
     (m) =>
       !tagSays(m) &&
@@ -637,7 +662,7 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
   let faster = null;
   const fm = e && !better ? fasterMate(facts) : null;
   if (fm) {
-    faster = { san: fm.san, mateIn: fm.mateIn, text: `Faster was ${sanLabel(fm.san, mover)}: mate in ${fm.mateIn}.` };
+    faster = { san: fm.san, mateIn: fm.mateIn, text: `Faster was ${mv(fm.san, mover, fm.uci)}: mate in ${fm.mateIn}.` };
     sb.arrow(fm.uci, 'green');
   }
 
@@ -654,12 +679,32 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
   // fallback Why depends on it).
   const autoplay = severity >= 2 || why?.autoplay ? (lines.refutation ? 'refutation' : lines.better ? 'better' : null) : null;
 
+  // Texts come out plain; their tokens go to `segs` (keyed by text).
+  const segs = {};
+  const out = finalizeTexts(
+    {
+      headline, why, whyFirst, tagLines, effectsLine, missedLines, better, refutation, faster,
+      severity,
+      opening: opening && opening.texts.length ? { texts: opening.texts, book: opening.book, leads: opening.leads } : null,
+      practice: null,
+      prediction: null, lines, autoplay, shapes: sb.shapes,
+    },
+    segs,
+  );
+  return { ...out, segs, fens: cardFens(facts) };
+}
+
+/**
+ * The positions a move card's tokens can refer to: before and after the move, after
+ * the better move, after the refutation's reply.
+ */
+function cardFens(facts) {
+  const after = fenAfterMove(facts.fen, facts.move.uci);
   return {
-    headline, why, whyFirst, tagLines, effectsLine, missedLines, better, refutation, faster,
-    severity,
-    opening: opening && opening.texts.length ? { texts: opening.texts, book: opening.book, leads: opening.leads } : null,
-    practice: null,
-    prediction: null, lines, autoplay, shapes: sb.shapes,
+    before: facts.fen || null,
+    after,
+    best: facts.best ? fenAfterMove(facts.fen, facts.best.uci) : null,
+    reply: facts.engine?.refutation ? fenAfterMove(after, facts.engine.refutation.replyUci) : null,
   };
 }
 
@@ -712,17 +757,17 @@ function openingSection(o, dubious) {
 /** "Opening: you followed the Najdorf for 8 moves and left it at move 9 with …h6 (book: …e6, …e5)." */
 function summaryText(x) {
   const what = x.label ? `the ${x.label}` : 'the book';
-  const mv = sanLabel(x.san, x.color);
+  const mvs = mv(x.san, x.color, x.uci);
   if (x.by === 'limit') return `Opening: you followed ${what} for ${movesWord(x.followed)}, in book up to move ${x.maxMove}.`;
   if (x.by === 'opponent') {
     return x.followed
-      ? `Opening: you followed ${what} for ${movesWord(x.followed)}; your opponent left it at move ${x.moveNo} with ${mv}.`
-      : `Opening: your opponent left the book at move ${x.moveNo} with ${mv}.`;
+      ? `Opening: you followed ${what} for ${movesWord(x.followed)}; your opponent left it at move ${x.moveNo} with ${mvs}.`
+      : `Opening: your opponent left the book at move ${x.moveNo} with ${mvs}.`;
   }
   const alt = x.bookMoves.length ? ` (book: ${bookSans(x.bookMoves, x.color).join(', ')})` : '';
   return x.followed
-    ? `Opening: you followed ${what} for ${movesWord(x.followed)} and left it at move ${x.moveNo} with ${mv}${alt}.`
-    : `Opening: you left the book at move ${x.moveNo} with ${mv}${alt}.`;
+    ? `Opening: you followed ${what} for ${movesWord(x.followed)} and left it at move ${x.moveNo} with ${mvs}${alt}.`
+    : `Opening: you left the book at move ${x.moveNo} with ${mvs}${alt}.`;
 }
 
 /**
@@ -736,7 +781,9 @@ export function withPractice(fb, dev, rest = []) {
   if (!dev) return fb;
   const path = { start: dev.fen, uci: rest.length ? rest : [dev.uci], title: `The ${dev.name} line` };
   const shapes = [...fb.shapes, { orig: dev.uci.slice(0, 2), dest: dev.uci.slice(2, 4), brush: 'green' }];
-  return { ...fb, practice: { text: dev.text, name: dev.name }, lines: { ...fb.lines, path }, shapes };
+  const segs = { ...fb.segs };
+  const text = finalizeTexts(dev.marked ?? dev.text, segs);
+  return { ...fb, practice: { text, name: dev.name }, lines: { ...fb.lines, path }, shapes, segs };
 }
 
 /** Every user-visible text of a feedback object (for tests and plain-text copies). */
@@ -761,26 +808,27 @@ export function feedbackTexts(fb) {
 const PRED_MARK = { best: '✓', top3: '~', other: '✗' };
 
 /** One sentence on why the opponent's best reply is strong (from replyReason). */
-function replyReasonText(r, color) {
-  const opp = (san) => sanLabel(san, color);
+function replyReasonText(r, color, uci) {
+  const opp = (san) => mv(san, color, uci);
+  const yours = (p) => ownAt(p, 'reply');
   switch (r.kind) {
     case 'takes':
       return `${opp(r.san)} takes your ${r.role}.`;
     case 'fork':
-      return `${opp(r.san)} attacks ${list(r.targets.map(ownAt))} at once.`;
+      return `${opp(r.san)} attacks ${list(r.targets.map(yours))} at once.`;
     case 'check':
       return r.mate ? `${opp(r.san)} is checkmate.` : `${opp(r.san)} gives check.`;
     case 'attack':
-      return `${opp(r.san)} attacks ${list(r.targets.map(ownAt))}.`;
+      return `${opp(r.san)} attacks ${list(r.targets.map(yours))}.`;
   }
   return null;
 }
 
 function mistakeText(pred) {
-  const head = `${sanLabel(pred.san, pred.color)} would actually be a mistake for them`;
+  const head = `${mv(pred.san, pred.color, pred.uci)} would actually be a mistake for them`;
   const r = pred.mistake.reason;
   if (!r) return `${head}.`;
-  if (r.kind === 'hanging') return `${head}: you could then take their ${r.role} on ${r.square} with ${sanLabel(r.captureSan, otherColor(pred.color))}.`;
+  if (r.kind === 'hanging') return `${head}: you could then take their ${r.role} on ${sq(r.square, { at: 'pred' })} with ${mv(r.captureSan, otherColor(pred.color), r.captureUci)}.`;
   if (r.kind === 'mated') return `${head}: it lets you force checkmate.`;
   const won = describeGain(r.captures, otherColor(r.color), 'their');
   return won ? `${head}: you would win ${won}.` : `${head}.`;
@@ -798,15 +846,15 @@ function mistakeText(pred) {
 function predictionBookTexts(pred, bk) {
   const g = bk?.guess;
   if (!g) return [];
-  const opp = (san) => sanLabel(san, pred.color);
-  const status = (x) => (x.inBook ? `${opp(x.san)} is book${x.name ? ` (${x.name})` : ''}.` : `${opp(x.san)} is out of book.`);
+  const opp = (x) => mv(x.san, pred.color, x.uci);
+  const status = (x) => (x.inBook ? `${opp(x)} is book${x.name ? ` (${x.name})` : ''}.` : `${opp(x)} is out of book.`);
   if (pred.grade === 'best' || pred.grade === 'ungraded') return [status(g)];
   const b = bk.best;
   if (!b) return [status(g)];
   if (g.inBook && b.inBook && g.short && b.short) {
     return [g.short === b.short ? `Both are book (the ${g.short}).` : `Both are book: the ${g.short} and the ${b.short}.`];
   }
-  const best = b.inBook ? `Best was ${opp(b.san)} (book${b.name ? `: ${b.name}` : ''}).` : `Best was ${opp(b.san)} (out of book).`;
+  const best = b.inBook ? `Best was ${opp(b)} (book${b.name ? `: ${b.name}` : ''}).` : `Best was ${opp(b)} (out of book).`;
   return [status(g), best];
 }
 
@@ -820,21 +868,22 @@ export function predictionFeedback(pred, book = null) {
   const sb = shapeBuilder();
   const lines = [];
   const b = pred.best;
-  const opp = (san) => sanLabel(san, pred.color);
+  const guess = () => mv(pred.san, pred.color, pred.uci);
+  const best = () => mv(b.san, pred.color, b.uci);
   if (pred.uci) sb.arrow(pred.uci, 'blue');
   // The card's title says "Your prediction" and the mark carries the grade.
   switch (pred.grade) {
     case 'best':
-      lines.push(`${opp(pred.san)} is their best reply.`);
+      lines.push(`${guess()} is their best reply.`);
       break;
     case 'top3':
-      lines.push(`${opp(pred.san)} is a good reply, but the best was ${opp(b.san)}.`);
+      lines.push(`${guess()} is a good reply, but the best was ${best()}.`);
       break;
     case 'other':
-      lines.push(`You guessed ${opp(pred.san)}. The best reply was ${opp(b.san)}.`);
+      lines.push(`You guessed ${guess()}. The best reply was ${best()}.`);
       break;
     case 'ungraded':
-      lines.push(`${opp(pred.san)}: there is no engine verdict to check it against.`);
+      lines.push(`${guess()}: there is no engine verdict to check it against.`);
       break;
     default:
       lines.push('Not sure (skipped).');
@@ -842,11 +891,15 @@ export function predictionFeedback(pred, book = null) {
   lines.push(...predictionBookTexts(pred, book));
   if (pred.grade === 'top3' || pred.grade === 'other') {
     sb.arrow(b.uci, 'paleBlue');
-    const why = pred.reason ? replyReasonText(pred.reason, pred.color) : null;
+    const why = pred.reason ? replyReasonText(pred.reason, pred.color, b.uci) : null;
     if (why) lines.push(why);
     if (pred.mistake) lines.push(mistakeText(pred));
   }
-  return { grade: pred.grade, mark: PRED_MARK[pred.grade] ?? '', texts: lines, line: pred.line ?? null, shapes: sb.shapes };
+  const segs = {};
+  const texts = finalizeTexts(lines, segs);
+  const after = pred.line?.start ?? null;
+  const fens = { after, reply: b ? fenAfterMove(after, b.uci) : null, pred: pred.uci ? fenAfterMove(after, pred.uci) : null };
+  return { grade: pred.grade, mark: PRED_MARK[pred.grade] ?? '', texts, line: pred.line ?? null, shapes: sb.shapes, segs, fens };
 }
 
 /**
