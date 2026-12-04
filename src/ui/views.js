@@ -1,4 +1,4 @@
-// Plain DOM rendering for the status line, move list and analysis panel.
+// Plain DOM rendering for the status line, move list and the debug analysis panel.
 // Receives already-computed data; computes no chess facts.
 import { scoreToText } from '../core/uci.js';
 
@@ -15,11 +15,12 @@ const STATUS_TEXT = {
 const cap = (c) => c[0].toUpperCase() + c.slice(1);
 
 /**
- * @param {HTMLElement} el
+ * The status line: whose move, check, the result, a notice or an error.
  * @param {{ status: string, turn: 'white'|'black', check: boolean, playerColor: 'white'|'black',
  *           winner?: 'white'|'black', error?: string, notice?: string, waiting?: boolean }} s
+ * @returns {{ text: string, over: boolean, error: boolean }}
  */
-export function renderStatus(el, s) {
+export function statusText(s) {
   let text;
   if (s.error) text = s.error;
   else if (s.notice) text = s.notice;
@@ -31,9 +32,7 @@ export function renderStatus(el, s) {
     text = `${cap(s.turn)} to move · ${who}`;
     if (s.check) text = `Check! ${text}`;
   }
-  el.textContent = text;
-  el.classList.toggle('over', s.status !== 'playing');
-  el.classList.toggle('error', Boolean(s.error));
+  return { text, over: !s.error && !s.notice && s.status !== 'playing', error: Boolean(s.error) };
 }
 
 /**
@@ -58,7 +57,7 @@ export function renderMoves(el, history, startFullmove = 1) {
     }
     row.append(cell(h.san, i === history.length - 1));
   });
-  el.parentElement.scrollTop = el.parentElement.scrollHeight;
+  if (el.parentElement) el.parentElement.scrollTop = el.parentElement.scrollHeight;
 
   function cell(text, last = false) {
     const s = document.createElement('span');
@@ -93,7 +92,7 @@ export function formatScore(score) {
  * @param {HTMLElement} el
  * @param {PanelData | null} d
  */
-export function renderPanel(el, d) {
+export function renderAnalysis(el, d) {
   if (!d) {
     el.innerHTML = '<p class="muted">Make a move to see the analysis.</p>';
     return;

@@ -1,6 +1,6 @@
 {
   "name": "chess-tutor",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,7 +15,7 @@
     "vite": "^8.4.0"
   },
   "dependencies": {
-    "chessground": "^9.2.1",
+    "@lichess-org/chessground": "^10.5.0",
     "chessops": "^0.15.2",
     "stockfish": "^19.0.1"
   },

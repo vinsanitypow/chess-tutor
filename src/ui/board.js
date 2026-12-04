@@ -1,8 +1,8 @@
 // Chessground board. Displays what it's told; all chess facts come from core/.
-import { Chessground } from 'chessground';
-import 'chessground/assets/chessground.base.css';
-import 'chessground/assets/chessground.brown.css';
-import 'chessground/assets/chessground.cburnett.css';
+import { Chessground } from '@lichess-org/chessground';
+import '@lichess-org/chessground/assets/chessground.base.css';
+import '@lichess-org/chessground/assets/chessground.brown.css';
+import '@lichess-org/chessground/assets/chessground.cburnett.css';
 
 /**
  * @param {HTMLElement} el
@@ -56,6 +56,8 @@ export function createBoard(el, { onMove, onTap }) {
     },
     /** Piece placement currently drawn (for checks that the board shows the real position). */
     getFen: () => cg.getFen(),
+    /** Re-measure and redraw after the board's size changed (window resize). */
+    redraw: () => cg.redrawAll(),
     destroy: () => cg.destroy(),
   };
 }

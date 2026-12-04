@@ -97,31 +97,95 @@ function scoreText(score) {
   return scoreToText(score);
 }
 
+// ---------- effects (what a move does, never what it is) ----------
+
+const TIMES = ['not', 'once', 'twice', 'three times', 'four times'];
+const times = (n) => TIMES[n] ?? `${n} times`;
+
+/** One effect as a verb phrase ("covers e5 and d4"), or null. */
+function effectPhrase(x) {
+  switch (x.kind) {
+    case 'defends-threatened':
+    case 'defends':
+      return `defends your ${x.role} on ${x.square}`;
+    case 'stops-break':
+      return `makes ${sanLabel(x.san, x.color)} harder`;
+    case 'guards':
+      return `covers ${x.square}, so their ${x.piece.role} can’t ${x.piece.role === 'knight' ? 'jump' : 'go'} there to hit ${x.target.square}`;
+    case 'attacks':
+      return x.real ? `attacks the ${x.role} on ${x.square}` : `puts pressure on the ${x.role} on ${x.square}`;
+    case 'center':
+      return x.squares.length ? `covers ${list(x.squares)}` : null;
+    case 'castle':
+      return `clears the way to castle ${x.side}`;
+    case 'opens':
+      return `opens the ${x.line === 'diagonal' ? 'diagonal' : x.line === 'file' ? `${x.file}-file` : 'rank'} for your ${x.role} on ${x.square}`;
+  }
+  return null;
+}
+
+/**
+ * The top `n` effects (core/facts.js effects, already in priority order), minus the
+ * kinds in `skip`. A central square named by a stopped break isn't repeated as
+ * "covers".
+ */
+function topEffects(fx, n = 2, skip = []) {
+  if (!fx) return [];
+  const out = [];
+  const named = new Set();
+  for (const e of fx.list) {
+    if (skip.includes(e.kind)) continue;
+    let x = e;
+    if (e.kind === 'center') x = { ...e, squares: e.squares.filter((q) => !named.has(q)) };
+    const phrase = effectPhrase(x);
+    if (!phrase) continue;
+    if (e.kind === 'stops-break' || e.kind === 'guards') named.add(e.square);
+    out.push({ effect: e, phrase });
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
+/** "…d5 would be attacked twice and defended once." for a stopped break among `top`. */
+function breakDetail(top) {
+  const b = top.find((t) => t.effect.kind === 'stops-break')?.effect;
+  if (!b) return '';
+  const def = b.defenders ? `defended ${times(b.defenders)}` : 'not defended';
+  return ` ${sanLabel(b.san, b.color)} would be attacked ${times(b.attackers)} and ${def}.`;
+}
+
+/** "covers e5 and d4, and clears the way to castle kingside" */
+const joinEffects = (top) => top.map((t) => t.phrase).join(top.some((t) => t.phrase.includes(',')) ? ', and ' : ' and ');
+
 // ---------- tag lines ----------
 
 /** @type {Record<string, (fact: any, facts: any) => string>} */
 const TAG_TEXT = {
   // develop
-  developed: (x) => `your ${x.role} left ${x.from} for ${x.to}.`,
-  'castled-rook': (x) => `castling brought your rook from ${x.rookFrom} to ${x.rookTo}, which helps, but no knight or bishop came out.`,
-  'rook-open-file': (x) => `your rook went to ${x.to} on an open file, which is useful, but no knight or bishop came out.`,
-  'opens-diagonal': (x) => `this pawn move opens a diagonal for your bishop on ${x.square}, but no knight or bishop came out yet.`,
-  'already-developed': (x) => `your ${x.role} was already out; this move just took it on from ${x.from}.`,
+  developed: (x, f) => {
+    const top = topEffects(f.effects);
+    if (!top.length) return `the ${x.role} is out, but it doesn’t do much from ${x.to} yet.`;
+    return `from ${x.to} the ${x.role} ${joinEffects(top)}.${breakDetail(top)}`;
+  },
+  'castled-rook': () => 'castling brings your rook toward the center, but no knight or bishop came out.',
+  'rook-open-file': (x) => `on ${x.to} the rook has an open file, but no knight or bishop came out.`,
+  'opens-diagonal': (x) => `this opens a diagonal for your bishop on ${x.square}, but no knight or bishop came out yet.`,
+  'already-developed': (x) => `this ${x.role} was already out, so no new piece is developed.`,
   'no-development': () => 'no knight or bishop left its starting square.',
   // king safety
-  castled: (x) => `you castled ${x.side}; your king is tucked away on ${x.to}.`,
+  castled: (x) => `your king is tucked away on ${x.to}.`,
   'out-of-check': () => 'you got out of check, which you had to do, but you haven’t castled.',
   'king-walk': (x) =>
-    `your king walked from ${x.from} to ${x.to} without being in danger` +
+    `your king wasn’t in danger on ${x.from}, so this doesn’t make it safer` +
     (x.rightsLost.length ? ', and now you can’t castle any more.' : '.'),
   'king-unchanged': (x) => `your king on ${x.square} didn’t move and you weren’t in check.`,
   // win material
   'capture-winning': (x) =>
     x.free
-      ? `your ${x.role} took the ${x.captured} on ${x.square}, and it can’t be taken back.`
-      : `your ${x.role} took the ${x.captured} on ${x.square}, and the exchange there comes out in your favour.`,
+      ? `this wins the ${x.captured} on ${x.square}, and your ${x.role} can’t be taken back.`
+      : `this wins the ${x.captured} on ${x.square}: the exchange there comes out in your favour.`,
   'capture-sacrifice': (x) =>
-    `your ${x.role} took the ${x.captured} on ${x.square} and you gave up material, but Stockfish still rates this move as ${x.classification}: the position makes up for it.`,
+    `you gave up material on ${x.square}, but Stockfish still rates this move as ${x.classification}. The position makes up for it.`,
   'line-wins': (x) => {
     const gain = describeGain(x.captures, x.color);
     const line = sanSeq(x.san, otherColor(x.color));
@@ -131,23 +195,22 @@ const TAG_TEXT = {
   },
   'attack-no-gain': (x) =>
     `you attack ${list(x.targets.slice(0, 2).map(enemyAt))}, but ${x.engine ? 'Stockfish’s best line doesn’t win material from it' : 'nothing is won yet'}.`,
-  'capture-even-only': (x) => `your ${x.role} took the ${x.captured} on ${x.square}, but that’s an even trade, not a material win.`,
-  'capture-losing': (x) =>
-    `your ${x.role} took the ${x.captured} on ${x.square}, but the ${x.captured} is worth less and your ${x.role} can be taken back.`,
+  'capture-even-only': (x) => `${x.role} for ${x.captured} on ${x.square} is an even trade, not a material win.`,
+  'capture-losing': (x) => `the ${x.captured} on ${x.square} is worth less than your ${x.role}, and it can be taken back.`,
   'no-gain': () => 'this move doesn’t win any material.',
   // trade
   'trade-even': (x) => `${x.role} for ${x.captured} on ${x.square}.`,
   'trade-close': (x) =>
     `${x.role} for ${x.captured} on ${x.square}, but not quite even: you come out ${points(x.net)} ${x.net > 0 ? 'ahead' : 'behind'}.`,
   'trade-uneven': (x) =>
-    `your ${x.role} took the ${x.captured} on ${x.square}, but that’s no even trade: you come out ${points(x.net)} ${x.net > 0 ? 'ahead' : 'behind'}.`,
+    `${x.role} for ${x.captured} on ${x.square} is no even trade: you come out ${points(x.net)} ${x.net > 0 ? 'ahead' : 'behind'}.`,
   'trade-offered': (x) =>
     x.role === x.theirRole
       ? `you offer to trade ${x.role}s; their ${x.theirRole} on ${x.theirSquare} can take yours on ${x.square} evenly.`
       : `you offer a trade; their ${x.theirRole} on ${x.theirSquare} can take your ${x.role} on ${x.square} evenly.`,
   'pawn-tension': (x) => `this creates pawn tension; they can trade on ${x.square} if they want.`,
   'no-trade': () => 'this move doesn’t capture anything or offer a trade.',
-  'king-capture': (x) => `your king took the ${x.captured} on ${x.square}; a king can’t be taken back, so that’s no trade.`,
+  'king-capture': (x) => `a king can’t be taken back, so winning the ${x.captured} on ${x.square} is no trade.`,
   // attack
   fork: (x) => `you attack ${list(x.targets.map(enemyAt))} at once.`,
   'real-attack': (x) => `you now attack ${list(x.targets.slice(0, 2).map(enemyAt))}.`,
@@ -168,11 +231,12 @@ const TAG_TEXT = {
   },
   'nothing-threatened': () => 'nothing was under threat, and no piece gained a defender.',
   // escape
-  escaped: (x) =>
-    x.role === 'king'
-      ? `your king stepped out of check from ${x.from} to ${x.to}.`
-      : `your ${x.role} was in danger on ${x.from} and is safe on ${x.to}.`,
-  'still-en-prise': (x) => `your ${x.role} left ${x.from}, but on ${x.to} it can still be taken.`,
+  escaped: (x, f) => {
+    if (x.role === 'king') return `your king is out of check on ${x.to}.`;
+    const top = topEffects(f.effects, 1);
+    return `the ${x.role} is safe on ${x.to}${top.length ? `, and there it ${top[0].phrase}` : ''}.`;
+  },
+  'still-en-prise': (x) => `on ${x.to} the ${x.role} can still be taken.`,
   'was-protected': (x) => `your ${x.role} on ${x.from} was attacked but safely protected, so it wasn’t in danger.`,
   'not-threatened': (x) => `your ${x.role} on ${x.from} wasn’t under threat.`,
   // check
@@ -181,18 +245,20 @@ const TAG_TEXT = {
   // gut
   gut: () => 'noted. No grade for this one, but it counts in your stats later.',
   // center
-  'center-occupy': (x) => {
+  'center-occupy': (x, f) => {
     const covers = x.gained.filter((s) => s !== x.square);
-    return `your ${x.role} now stands on ${x.square} in the center${covers.length ? ` and covers ${list(covers)}` : ''}.`;
+    const head = `from ${x.square} the ${x.role} holds the center${covers.length ? ` and covers ${list(covers)}` : ''}.`;
+    const more = topEffects(f.effects, 1, ['center', 'stops-break'])[0];
+    return more ? `${head} It also ${more.phrase}.` : head;
   },
-  'center-control': (x) => `this move adds control of ${list(x.gained)}.`,
+  'center-control': (x) => `this adds control of ${list(x.gained)}.`,
   'center-ring': (x) =>
     `this move adds control of ${list(x.ring.slice(0, 3))} around the center, but not of the four center squares themselves.`,
   'no-center': () => 'this move adds no control of the four center squares or the squares around them.',
   // prepare castling ('castled' is shared with king safety)
-  'castle-clear': (x) => `your ${x.role} left ${x.from}, which clears the way to castle ${x.side}.`,
+  'castle-clear': (x) => `this clears the way to castle ${x.side}.`,
   'castle-partly': (x) =>
-    `your ${x.role} left ${x.from}, but ${x.remaining.length > 1 ? 'pieces on' : 'a piece on'} ${list(x.remaining)} ${x.remaining.length > 1 ? 'are' : 'is'} still in the way of castling ${x.side}.`,
+    `one more square is clear, but ${x.remaining.length > 1 ? 'pieces on' : 'a piece on'} ${list(x.remaining)} ${x.remaining.length > 1 ? 'are' : 'is'} still in the way of castling ${x.side}.`,
   'castle-no-rights': () => 'you can’t castle any more, so there is nothing to prepare.',
   'castle-not-cleared': () => 'this move doesn’t clear any square you need to castle.',
   // follow the opening
@@ -201,6 +267,11 @@ const TAG_TEXT = {
     x.bookMoves.length
       ? `this move isn’t in the book here; the book continued with ${orList(bookSans(x.bookMoves, x.color))}.`
       : 'this move isn’t in the book; the known lines end here.',
+  'follow-on': (x) => `this keeps to your line: ${x.name}.`,
+  'follow-off': (x) =>
+    x.now && x.now !== x.target
+      ? `that’s book, but it leaves the ${x.target} for the ${x.now}.`
+      : `that’s book, but it leaves the ${x.target} line.`,
   'no-book': () => 'the opening phase is over, so there is no book line to follow.',
 };
 
@@ -213,13 +284,14 @@ function tagLine(grade, facts) {
 
 /**
  * The tag result on a mistake/blunder card: one muted line, no ✓/✗/~ mark.
- * "You said: develop (your knight left b1 for d2)."
+ * "You said: develop. From d2 the knight covers e4."
  */
 function mutedTagLine(grade, facts) {
   const label = TAG_LABELS[grade.tag];
   const said = label.toLowerCase();
-  const body = TAG_TEXT[grade.fact.kind](grade.fact, facts).replace(/[.!]$/, '');
-  const text = grade.tag === 'gut' ? `You said: ${said}.` : `You said: ${said} (${body}).`;
+  const body = TAG_TEXT[grade.fact.kind](grade.fact, facts);
+  // Two sentences, so neither runs long on a phone.
+  const text = grade.tag === 'gut' ? `You said: ${said}.` : `You said: ${said}. ${body[0].toUpperCase()}${body.slice(1)}`;
   return { tag: grade.tag, grade: grade.grade, label: '', body: text, text, muted: true };
 }
 
@@ -249,7 +321,7 @@ const MISSED_TEXT = {
     body:
       m.role === 'king'
         ? 'your king moved, so you can no longer castle.'
-        : `your ${m.role} left ${m.from}, so you can no longer castle ${list(m.sides)}.`,
+        : `you can no longer castle ${list(m.sides)}.`,
   }),
 };
 
@@ -270,19 +342,29 @@ function betterText(best) {
   // "Better was Nxe5." would come out bare).
   const c = best.move.capture;
   if (c && !wins && !best.mates) reasons.push(`takes ${enemyAt(c)}`);
+  let attackSaid = false;
   if (best.fork) reasons.push(`attacks ${list(best.fork.targets.map(enemyAt))} at once`);
   else if (best.move.check) reasons.push('gives check');
   else {
     const real = best.attacks.filter((a) => a.real);
     if (real.length) reasons.push(`attacks ${list(real.slice(0, 2).map(enemyAt))}`);
+    attackSaid = real.length > 0;
   }
   if (best.escape.escaped && best.move.role !== 'king') reasons.push(`gets your ${best.move.role} out of danger`);
   if (best.saved.length) reasons.push(`protects ${list(best.saved.slice(0, 2).map(ownAt))}`);
   if (best.king.castled) reasons.push('castles');
-  if (best.development.developed) reasons.push(`develops your ${best.move.role}`);
+  // Then what the move does from its new square (the same effects as the tag lines).
+  const saved = new Set(best.saved.map((p) => p.square));
+  const skip = attackSaid || best.fork ? ['attacks'] : [];
+  for (const t of topEffects(best.effects, 3, skip)) {
+    if (reasons.length >= 2) break;
+    if (t.effect.kind.startsWith('defends') && saved.has(t.effect.square)) continue;
+    reasons.push(t.phrase);
+  }
+  if (best.development.developed && reasons.length < 2) reasons.push(`develops your ${best.move.role}`);
   const why = reasons.slice(0, 2);
   const san = sanLabel(best.san, best.move.color);
-  return why.length ? `Better was ${san}, which ${list(why)}.` : `Better was ${san}.`;
+  return why.length ? `Better was ${san}: it ${list(why)}.` : `Better was ${san}.`;
 }
 
 function refutationText(r, engine, mover) {
@@ -486,8 +568,13 @@ export function buildFeedback(facts, grades, missedItems) {
   }
   // Items the Why line already says are not repeated; mistake and blunder cards stay
   // on the problem (no "Also:" lines).
+  // An attack the tag line already reports (its effects) isn't repeated as "Also".
+  const tagSays = (m) =>
+    (m.kind === 'attack' || m.kind === 'fork') &&
+    m.targets.every((t) => tagLines.some((l) => !l.muted && l.body.includes(`${t.role} on ${t.square}`)));
   const shown = missedItems.filter(
     (m) =>
+      !tagSays(m) &&
       !(why?.step === 1 && m.kind.startsWith('hanging')) &&
       !(why?.step === 3 && m.kind === 'missed-win') &&
       !(severity >= 2 && MISSED_TEXT[m.kind](m, mover).prefix === 'Also'),
@@ -549,7 +636,7 @@ export function buildFeedback(facts, grades, missedItems) {
 
   return {
     headline, why, whyFirst, tagLines, missedLines, better, refutation, faster,
-    opening: opening && opening.texts.length ? { texts: opening.texts, book: opening.book } : null,
+    opening: opening && opening.texts.length ? { texts: opening.texts, book: opening.book, choices: opening.choices, leads: opening.leads } : null,
     practice: null,
     prediction: null, lines, autoplay, shapes: sb.shapes,
   };
@@ -567,11 +654,16 @@ function openingSection(o, dubious) {
   const texts = [];
   const book = [];
   const lines = {};
+  const choices = [];
+  let leads = null;
   if (o.phase && o.inBook) {
     if (dubious) {
       texts.push(o.name ? `This is a named line (${o.name}), but Stockfish rates it poorly.` : 'This is a book line, but Stockfish rates it poorly.');
     } else if (o.leadsTo.length >= 2) {
       texts.push(`${sanLabel(o.san, o.color)} keeps these open: ${o.leadsTo.join(', ')}.`);
+      leads = { index: texts.length - 1, prefix: `${sanLabel(o.san, o.color)} keeps these open:` };
+      // Each name can be chosen as the line to follow (the card makes them tappable).
+      choices.push(...(o.choices ?? []).slice(0, o.leadsTo.length));
     }
   }
   if (o.phase && !o.inBook) {
@@ -588,7 +680,7 @@ function openingSection(o, dubious) {
     });
   }
   if (o.summary) texts.push(summaryText(o.summary));
-  return { texts, book, lines };
+  return { texts, book, lines, choices, leads };
 }
 
 /** "Opening: you followed the Najdorf for 8 moves and left it at move 9 with …h6 (book: …e6, …e5)." */
@@ -677,21 +769,22 @@ export function predictionFeedback(pred) {
   const b = pred.best;
   const opp = (san) => sanLabel(san, pred.color);
   if (pred.uci) sb.arrow(pred.uci, 'blue');
+  // The card's title says "Your prediction" and the mark carries the grade.
   switch (pred.grade) {
     case 'best':
-      lines.push(`Prediction ✓: ${opp(pred.san)} is the opponent's best reply.`);
+      lines.push(`${opp(pred.san)} is their best reply.`);
       break;
     case 'top3':
-      lines.push(`Prediction ~: ${opp(pred.san)} is a good reply, but the best was ${opp(b.san)}.`);
+      lines.push(`${opp(pred.san)} is a good reply, but the best was ${opp(b.san)}.`);
       break;
     case 'other':
-      lines.push(`Prediction ✗: the best reply was ${opp(b.san)}.`);
+      lines.push(`You guessed ${opp(pred.san)}. The best reply was ${opp(b.san)}.`);
       break;
     case 'ungraded':
-      lines.push(`Prediction: ${opp(pred.san)}. There is no engine verdict to check it against.`);
+      lines.push(`${opp(pred.san)}: there is no engine verdict to check it against.`);
       break;
     default:
-      lines.push('Prediction: not sure (skipped).');
+      lines.push('Not sure (skipped).');
   }
   if (pred.grade === 'top3' || pred.grade === 'other') {
     sb.arrow(b.uci, 'paleBlue');
@@ -703,14 +796,12 @@ export function predictionFeedback(pred) {
 }
 
 /**
- * The feedback card with its Prediction section added (shapes merged, the card's
- * own shapes first).
+ * The feedback with its prediction attached (the prediction gets a card of its own,
+ * see core/cards.js; its shapes and line stay separate from the move card's).
  * @param {ReturnType<typeof buildFeedback>} fb
  * @param {ReturnType<typeof predictionFeedback> | null} pfb
  */
 export function withPrediction(fb, pfb) {
   if (!pfb) return fb;
-  const seen = new Set(fb.shapes.map((s) => `${s.orig}${s.dest ?? ''}`));
-  const extra = pfb.shapes.filter((s) => !seen.has(`${s.orig}${s.dest ?? ''}`));
-  return { ...fb, prediction: pfb, lines: { ...fb.lines, reply: pfb.line }, shapes: [...fb.shapes, ...extra] };
+  return { ...fb, prediction: pfb };
 }

@@ -17,15 +17,17 @@ export const GAME_KEY = 'chess-tutor:game:v1';
  *   playerColor: 'white' | 'black',
  *   records: object[],
  *   retry: { ply: number, attempt: number } | null,
- *   practice: { name: string, color: 'white' | 'black', offPath: boolean } | null,
+ *   practice: { name: string, color: 'white' | 'black', offPath: boolean, follow?: boolean, uci?: string[] } | null,
  * }} SavedGame
+ *   `practice.follow`: a line chosen mid-game; its `uci` path (the game's moves, then
+ *   the book's route) is kept, since it is not the line's own move order.
  */
 
 /**
  * The snapshot to store.
  * @param {{ game: import('./game.js').Game, playerColor: 'white' | 'black', records: object[],
  *   retry: { ply: number, attempt: number } | null,
- *   practice: { line: { name: string }, color: 'white' | 'black', offPath: boolean } | null }} s
+ *   practice: { line: { name: string, uci: string[] }, color: 'white' | 'black', offPath: boolean, follow?: boolean } | null }} s
  * @returns {SavedGame}
  */
 export function snapshot(s) {
@@ -36,7 +38,14 @@ export function snapshot(s) {
     playerColor: s.playerColor,
     records: s.records,
     retry: s.retry,
-    practice: s.practice ? { name: s.practice.line.name, color: s.practice.color, offPath: s.practice.offPath } : null,
+    practice: s.practice
+      ? {
+          name: s.practice.line.name,
+          color: s.practice.color,
+          offPath: s.practice.offPath,
+          ...(s.practice.follow ? { follow: true, uci: s.practice.line.uci } : {}),
+        }
+      : null,
   };
 }
 
@@ -67,6 +76,9 @@ export function restore(raw) {
   const records = Array.isArray(s.records) ? s.records.filter((r) => r && typeof r === 'object' && r.ply < s.moves.length) : [];
   const retry = s.retry && Number.isInteger(s.retry.ply) && Number.isInteger(s.retry.attempt) ? s.retry : null;
   const p = s.practice;
-  const practice = p && typeof p.name === 'string' && isColor(p.color) ? { name: p.name, color: p.color, offPath: Boolean(p.offPath) } : null;
+  let practice = p && typeof p.name === 'string' && isColor(p.color) ? { name: p.name, color: p.color, offPath: Boolean(p.offPath) } : null;
+  if (practice && p.follow) {
+    practice = Array.isArray(p.uci) && p.uci.every((m) => typeof m === 'string') ? { ...practice, follow: true, uci: p.uci } : null;
+  }
   return { v: 1, startFen: game.startFen, moves: s.moves, playerColor: s.playerColor, records, retry, practice, game };
 }

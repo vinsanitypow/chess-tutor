@@ -6,6 +6,7 @@
 import { Chess } from 'chessops/chess';
 import { parseFen, makeFen } from 'chessops/fen';
 import { SquareSet } from 'chessops/squareSet';
+import { attacks as pieceAttacks } from 'chessops/attacks';
 import { makeSan } from 'chessops/san';
 import { makeSquare, makeUci, opposite, parseSquare, squareFile, kingCastlesTo, rookCastlesTo } from 'chessops/util';
 import { toLegalMove, MINOR_START } from './game.js';
@@ -215,6 +216,150 @@ function castlePrepFacts(before, after, mover, mv, role, castle) {
   return { castled: Boolean(castle), side: castle?.side ?? null, rights, cleared: sides };
 }
 
+// ---------- effects: what the moved piece does from its new square ----------
+
+/** Effect kinds, most important first (the order tag lines and "Better was" use). */
+export const EFFECT_ORDER = ['defends-threatened', 'stops-break', 'guards', 'attacks', 'defends', 'center', 'castle', 'opens'];
+
+/** SEE on `to` after a hypothetical move of the piece on `from` to `to` (no legality check). */
+function seeAfterHop(pos, from, to) {
+  const p = pos.clone();
+  const piece = p.board.take(from);
+  p.board.set(to, piece);
+  return see(p, to);
+}
+
+/**
+ * What the move changes for the moved piece (for castling: the rook), as facts the
+ * tag lines can report instead of restating the move. Only what changed because of
+ * this move counts. Sorted by EFFECT_ORDER.
+ * - defends: an own unit the piece now defends and didn't before: `threatened` when
+ *   the unit was attacked or en prise by SEE before the move, else only a unit that
+ *   had no defender and stands past the player's second rank;
+ * - stops-break: an enemy pawn break (a push of one or two squares, path free now, to
+ *   a central square or one where the pawn would hit a player's pawn) where SEE would
+ *   now lose the pawn, and didn't before the move;
+ * - guards: an empty square an enemy knight or bishop could jump to and hit an own
+ *   unit from, which this piece now covers so that the jump would lose it by SEE;
+ * - attacks: a new attack by this piece (existing attack facts, kings left out);
+ * - center: central squares (d4 d5 e4 e5) the piece newly covers, empty ones only;
+ * - castle: the move cleared the last square between king and rook on a side;
+ * - opens: another own bishop, rook or queen sees at least 2 more squares through
+ *   the square the piece left.
+ * @param {Chess} before
+ * @param {Chess} after
+ * @param {Color} mover
+ * @param {import('chessops/types').NormalMove} mv
+ * @param {object | null} castle
+ * @param {any[]} attackList  the move's attack facts
+ * @param {ReturnType<typeof castlePrepFacts>} castlePrep
+ */
+function effectFacts(before, after, mover, mv, castle, attackList, castlePrep) {
+  const enemy = opposite(mover);
+  const at = castle ? parseSquare(castle.rookTo) : mv.to;
+  const from = castle ? parseSquare(castle.rookFrom) : mv.from;
+  const roleBefore = castle ? 'rook' : before.board.getRole(mv.from);
+  const role = castle ? 'rook' : (mv.promotion ?? roleBefore);
+  const reachAfter = pieceAttacks({ color: mover, role }, at, after.board.occupied);
+  const reachBefore = pieceAttacks({ color: mover, role: roleBefore }, from, before.board.occupied);
+  const fresh = reachAfter.diff(reachBefore);
+  const list = [];
+  const atName = makeSquare(at);
+
+  // defends
+  for (const sq of fresh.intersect(after.board[mover]).diff(after.board.king)) {
+    if (sq === at) continue;
+    const threatened = enPrise(before, sq) || !attackersOf(before, sq, enemy).isEmpty();
+    // A plain new defender only matters for a unit that had none and stands out in
+    // the open (past the player's second rank): not for the queen on d1 or a2.
+    const rank = sq >> 3;
+    const advanced = mover === 'white' ? rank >= 2 : rank <= 5;
+    if (!threatened && (!advanced || !attackersOf(before, sq, mover).isEmpty())) continue;
+    list.push({ kind: threatened ? 'defends-threatened' : 'defends', square: makeSquare(sq), role: after.board.getRole(sq), threatened });
+  }
+
+  // stops a pawn break
+  if (role !== 'king') {
+    const dir = enemy === 'white' ? 8 : -8;
+    const startRank = enemy === 'white' ? 1 : 6;
+    for (const psq of after.board.pieces(enemy, 'pawn')) {
+      const one = psq + dir;
+      if (one < 0 || one > 63 || after.board.occupied.has(one)) continue;
+      const pushes = [one];
+      if (psq >> 3 === startRank && !after.board.occupied.has(one + dir)) pushes.push(one + dir);
+      for (const to of pushes) {
+        if (to >> 3 === 0 || to >> 3 === 7) continue; // promotions: another story
+        if (!fresh.has(to)) continue; // this piece must be part of why the push now fails
+        // A break: the pawn lands in the center or would hit one of the player's pawns.
+        const hits = pieceAttacks({ color: enemy, role: 'pawn' }, to, after.board.occupied).intersect(after.board.pieces(mover, 'pawn'));
+        if (!CENTER.includes(makeSquare(to)) && hits.isEmpty()) continue;
+        if (seeAfterHop(after, psq, to) <= 0 || seeAfterHop(before, psq, to) > 0) continue;
+        const p = after.clone();
+        p.board.set(to, p.board.take(psq));
+        const sq = makeSquare(to);
+        list.push({
+          kind: 'stops-break', square: sq, san: sq, color: enemy, role: 'pawn',
+          attackers: attackersOf(p, to, mover).size(), defenders: attackersOf(p, to, enemy).size(),
+        });
+      }
+    }
+  }
+
+  // guards an entry square
+  for (const esq of after.board[enemy].intersect(after.board.knight.union(after.board.bishop))) {
+    const ep = after.board.get(esq);
+    const hitsNow = pieceAttacks(ep, esq, after.board.occupied);
+    for (const s of pieceAttacks(ep, esq, after.board.occupied)) {
+      if (s === from || after.board.occupied.has(s) || !fresh.has(s)) continue;
+      const occ = after.board.occupied.without(esq).with(s);
+      const targets = [...pieceAttacks(ep, s, occ).intersect(after.board[mover]).diff(after.board.king).diff(hitsNow)];
+      if (!targets.length) continue;
+      if (seeAfterHop(after, esq, s) <= 0 || seeAfterHop(before, esq, s) > 0) continue;
+      const t = targets.sort((a, b) => VALUES[after.board.getRole(b)] - VALUES[after.board.getRole(a)])[0];
+      list.push({
+        kind: 'guards', square: makeSquare(s),
+        piece: { square: makeSquare(esq), role: ep.role },
+        target: { square: makeSquare(t), role: after.board.getRole(t) },
+      });
+    }
+  }
+
+  // attacks (this piece's own, not discovered ones)
+  for (const a of attackList) {
+    if (a.role === 'king' || !a.by.includes(atName)) continue;
+    list.push({ kind: 'attacks', square: a.square, role: a.role, real: a.real });
+  }
+
+  // center
+  const center = CENTER.filter((s) => fresh.has(parseSquare(s)) && !after.board.occupied.has(parseSquare(s)));
+  if (center.length) list.push({ kind: 'center', squares: center });
+
+  // castling preparation
+  const cl = castlePrep.cleared[0];
+  if (!castle && cl && !cl.remaining.length) list.push({ kind: 'castle', side: cl.side });
+
+  // opens a line for another piece
+  if (!castle) {
+    const sliders = after.board[mover].intersect(after.board.bishopsAndQueens().union(after.board.rooksAndQueens()));
+    const opened = [];
+    for (const sq of sliders) {
+      if (sq === at) continue;
+      const p = after.board.get(sq);
+      const b = pieceAttacks(p, sq, before.board.occupied);
+      if (!b.has(from)) continue;
+      const gained = pieceAttacks(p, sq, after.board.occupied).diff(b);
+      if (gained.size() < 2) continue;
+      const line = squareFile(sq) === squareFile(from) ? 'file' : sq >> 3 === from >> 3 ? 'rank' : 'diagonal';
+      opened.push({ kind: 'opens', square: makeSquare(sq), role: p.role, line, file: makeSquare(from)[0] });
+    }
+    opened.sort((a, b) => VALUES[a.role] - VALUES[b.role]);
+    list.push(...opened);
+  }
+
+  list.sort((a, b) => EFFECT_ORDER.indexOf(a.kind) - EFFECT_ORDER.indexOf(b.kind));
+  return { square: atName, role, list };
+}
+
 // ---------- the fact sheet ----------
 
 /**
@@ -416,14 +561,18 @@ function staticFacts(before, uciMove, opts = {}) {
     }
   }
 
+  const castlePrep = castlePrepFacts(before, after, mover, mv, piece.role, castle);
+  const effects = effectFacts(before, after, mover, mv, castle, attacks, castlePrep);
+
   return {
     facts: {
       fen: '',
       move,
+      effects,
       tradeOffer,
       pawnTension,
       center: centerFacts(before, after, mover, mv),
-      castlePrep: castlePrepFacts(before, after, mover, mv, piece.role, castle),
+      castlePrep,
       development,
       king,
       attacks,
@@ -569,6 +718,7 @@ export function moveFacts(posBefore, uciMove, analysis, opts = {}) {
       fork: bf.fork,
       saved: bf.defence.saved,
       escape: bf.escape,
+      effects: bf.effects,
       line: bestLine.san,
       material: bestLine.material,
       captures: bestLine.captures,

@@ -5,7 +5,7 @@
 // The phase lasts while the game is in book, up to move 12 at most. Once a move leaves
 // the book (either side) or a move of move 13 is played, it is over for the rest of
 // the game, even if a later position is in the book again.
-import { groupOf } from './openings.js';
+import { groupOf, displayName, shortName } from './openings.js';
 import { sanLabel } from './notation.js';
 
 /** The last move number of the opening phase. */
@@ -55,6 +55,25 @@ export function currentOpening(book, game) {
   return book.lookup(game);
 }
 
+/** Number of named lines offered when the player chooses a line to follow. */
+export const FOLLOW_CHOICES = 6;
+
+const isPrefix = (short, long) => short.length <= long.length && short.every((m, i) => m === long[i]);
+
+/**
+ * Whether the game's first `plies` moves keep to a followed line: on its path before
+ * its target, or inside the book below the target after it.
+ * @param {Book} book
+ * @param {GameLike} game
+ * @param {{ uci: string[] }} line  the path from the start
+ * @param {number} plies
+ */
+export function onFollowedLine(book, game, line, plies) {
+  const moves = game.history.slice(0, plies).map((h) => h.uci);
+  if (moves.length <= line.uci.length) return isPrefix(moves, line.uci);
+  return isPrefix(line.uci, moves) && game.history.slice(line.uci.length, plies).every((h) => book.isBook(h.fenAfter));
+}
+
 /**
  * The opening facts of the player's move at `ply` (the last move of `game`), for the
  * fact sheet (moveFacts opts.opening). Null when the phase was already over before
@@ -62,8 +81,10 @@ export function currentOpening(book, game) {
  * @param {Book | null} book
  * @param {GameLike} game  the game up to and including the move
  * @param {number} ply
+ * @param {{ name: string, uci: string[] } | null} [follow]  the line the player was
+ *   following before this move (practice or a chosen line), if any
  */
-export function openingFacts(book, game, ply) {
+export function openingFacts(book, game, ply, follow = null) {
   if (!book) return null;
   const phase = openingPhase(book, game);
   if (!phase.startInBook) return null;
@@ -79,20 +100,36 @@ export function openingFacts(book, game, ply) {
   const after = book.lookup(game, ply + 1);
   const before = book.lookup(game, ply);
   const base = { phase: true, color: player, san: h.san, uci: h.uci, from: h.uci.slice(0, 2), to: h.uci.slice(2, 4), summary };
+  // The followed line before this move: does the move keep to it?
+  const following =
+    follow && onFollowedLine(book, game, follow, ply)
+      ? { name: follow.name, short: shortName(follow.name), on: onFollowedLine(book, game, follow, ply + 1) }
+      : null;
   if (!leaves) {
+    const leads = book.leadsTo(h.fenAfter, FOLLOW_CHOICES, after?.name ?? null);
     return {
       ...base,
       inBook: true,
-      name: after?.name ?? null,
+      name: displayName(after),
+      // The position's own name (any move order) for "leaves the Najdorf for the
+      // Scheveningen": here the position matters, not how the game got there.
+      short: (() => {
+        const n = book.nameAt(h.fenAfter) ?? after;
+        return n ? shortName(n.name) : null;
+      })(),
       eco: after?.eco ?? null,
-      leadsTo: book.leadsTo(h.fenAfter, 3, after?.name ?? null).map((g) => g.label),
+      following,
+      leadsTo: leads.slice(0, 3).map((g) => g.label),
+      // Lines the player can choose to follow from here (label, and the line to steer to).
+      choices: leads.map((g) => ({ label: g.label, name: g.target.name, index: g.target.index })),
       bookMoves: book.bookMoves(h.fenBefore).slice(0, BOOK_CHOICES).map(({ uci, san }) => ({ uci, san })),
     };
   }
   return {
     ...base,
     inBook: false,
-    lastNamed: before?.name ?? null,
+    following,
+    lastNamed: displayName(before),
     eco: before?.eco ?? null,
     bookMoves: book.bookMoves(h.fenBefore).slice(0, BOOK_CHOICES).map(({ uci, san }) => ({ uci, san, fen: h.fenBefore })),
   };

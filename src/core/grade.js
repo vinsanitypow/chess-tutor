@@ -174,6 +174,11 @@ const GRADERS = {
   'follow-opening'(f) {
     const o = f.opening;
     if (!o || !o.phase) return g('follow-opening', 'not-true', { kind: 'no-book' });
+    // A chosen line (practice, or one the player picked): book moves off it are partly.
+    if (o.inBook && o.following && !o.following.on) {
+      return g('follow-opening', 'partly', { kind: 'follow-off', target: o.following.short, now: o.short });
+    }
+    if (o.inBook && o.following) return g('follow-opening', 'confirmed', { kind: 'follow-on', name: o.following.name });
     if (o.inBook) return g('follow-opening', 'confirmed', { kind: 'book', name: o.name, eco: o.eco });
     return g('follow-opening', 'not-true', { kind: 'not-book', bookMoves: o.bookMoves, color: o.color });
   },

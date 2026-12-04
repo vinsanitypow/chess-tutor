@@ -10,30 +10,34 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Tutor" />
     <meta name="description" content="A chess coach that asks why you played each move." />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Chess Tutor</title>
   </head>
   <body>
     <button id="update-banner" class="update-banner" type="button" hidden>New version: tap to reload</button>
-    <main class="layout">
-      <section class="board-col">
-        <div id="opening-name" class="opening-name" hidden aria-live="polite"></div>
-        <div id="board" class="board"></div>
-        <div id="line-player" class="line-player" hidden></div>
-        <div id="status" class="status">Loading engines…</div>
-        <div class="game-actions">
-          <button id="undo" type="button" disabled>Undo</button>
-          <button id="try-again" type="button" disabled>Try again</button>
-        </div>
-        <div id="predict-note" class="predict-note" hidden aria-live="polite"></div>
-        <button id="claim-draw" class="claim" type="button" hidden>Claim draw</button>
-        <div id="coach" class="coach" hidden aria-live="polite"></div>
-      </section>
+    <div class="app">
+      <header class="topbar">
+        <button id="opening-name" class="tb-name" type="button" aria-describedby="name-full"></button>
+        <button id="follow-stop" class="tb-icon" type="button" aria-label="Stop following this line" hidden>✕</button>
+        <button id="undo" class="tb-icon" type="button" aria-label="Undo" title="Undo" disabled>↶</button>
+        <button id="settings-toggle" class="tb-icon" type="button" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="settings">⚙</button>
+      </header>
+      <div id="name-full" class="name-full" role="tooltip" hidden></div>
+      <div class="board-wrap"><div id="board" class="board"></div></div>
+      <button id="strip" class="strip" type="button" aria-label="Show the move list"></button>
+      <section id="panel" class="panel" aria-live="polite"></section>
+    </div>
 
-      <section class="side-col">
-        <div class="controls">
+    <div id="moves-overlay" class="overlay" role="dialog" aria-label="Moves" hidden>
+      <div class="overlay-head"><strong>Moves</strong><button type="button" data-close>Close</button></div>
+      <div class="overlay-body"><ol id="moves" class="moves"></ol></div>
+    </div>
+
+    <div id="settings" class="overlay" role="dialog" aria-label="Settings" hidden>
+      <div class="overlay-head"><strong>Settings</strong><button type="button" data-close>Close</button></div>
+      <div class="overlay-body">
+        <div class="game-controls">
           <button id="new-game" type="button">New game</button>
-          <button id="change-opening" type="button" hidden>Change opening</button>
           <label>
             Play as
             <select id="color">
@@ -41,19 +45,18 @@
               <option value="black">Black</option>
             </select>
           </label>
-          <button id="settings-toggle" class="gear" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings">⚙</button>
+          <button id="change-opening" type="button" hidden>Change opening</button>
         </div>
-        <div id="picker" class="picker" hidden></div>
-        <div id="settings" class="settings" hidden></div>
-
-        <div class="moves-wrap"><ol id="moves" class="moves"></ol></div>
-
+        <div id="settings-form" class="settings"></div>
         <details id="analysis" class="analysis" hidden>
           <summary>Debug: engine analysis</summary>
-          <div id="panel"></div>
+          <div id="analysis-panel"></div>
         </details>
-      </section>
-    </main>
+      </div>
+    </div>
+
+    <div id="picker" class="overlay picker" role="dialog" aria-label="Practice an opening" hidden></div>
+    <div id="line-search" class="overlay picker" role="dialog" aria-label="Choose a line to follow" hidden></div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

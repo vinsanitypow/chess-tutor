@@ -171,6 +171,35 @@ export function createBook(data) {
   /** Names whose line ends at a node. @returns {OpeningName[]} */
   const namesAt = (ni) => data.nodes[ni][2].map((li) => ({ name: data.lines[li][1], eco: data.lines[li][0] }));
 
+  const startKey = bookKey(INITIAL_FEN);
+  /** Node index -> named lines ending in its subtree (itself included), cached. */
+  const subtreeCache = new Map();
+  const subtree = (root) => {
+    if (subtreeCache.has(root)) return subtreeCache.get(root);
+    const seen = new Set([root]);
+    const stack = [root];
+    while (stack.length) {
+      for (const child of Object.values(data.nodes[stack.pop()][3])) {
+        if (!seen.has(child)) {
+          seen.add(child);
+          stack.push(child);
+        }
+      }
+    }
+    if (subtreeCache.size > 64) subtreeCache.clear();
+    subtreeCache.set(root, seen);
+    return seen;
+  };
+  /** Line index -> the node where it ends. */
+  let endNodes = null;
+  const endOf = (li) => {
+    if (!endNodes) {
+      endNodes = new Map();
+      data.nodes.forEach((n, ni) => n[2].forEach((l) => endNodes.set(l, ni)));
+    }
+    return endNodes.get(li);
+  };
+
   const book = {
     data,
     size: data.nodes.length,
@@ -193,16 +222,30 @@ export function createBook(data) {
       return list.length ? pickName(list) : null;
     },
     /**
-     * The most specific name reached so far in a game: the last position of the game
-     * (start included) that has a name.
-     * @param {{ startFen: string, history: { fenAfter: string }[] }} game
+     * The most specific name reached so far in a game, by move order first: the last
+     * position whose named line is exactly the game's moves up to there. Only when no
+     * such name exists, the last named position reached by transposition
+     * (`transposed`: true; see displayName).
+     * @param {{ startFen: string, history: { fenAfter: string, uci: string }[] }} game
      * @param {number} [plies]  only the first `plies` moves
-     * @returns {(OpeningName & { ply: number }) | null}  `ply`: moves played when it was reached
+     * @returns {(OpeningName & { ply: number, transposed: boolean }) | null}
+     *   `ply`: moves played when it was reached
      */
     lookup(game, plies = game.history.length) {
+      const fenAt = (i) => (i === 0 ? game.startFen : game.history[i - 1].fenAfter);
+      if (bookKey(game.startFen) === startKey) {
+        const moves = game.history.slice(0, plies).map((h) => h.uci);
+        for (let i = plies; i >= 0; i--) {
+          const ni = nodeIndex(fenAt(i));
+          if (ni === undefined) continue;
+          const order = moves.slice(0, i).join(' ');
+          const list = data.nodes[ni][2].filter((li) => data.lines[li][2] === order).map((li) => ({ name: data.lines[li][1], eco: data.lines[li][0] }));
+          if (list.length) return { ...pickName(list), ply: i, transposed: false };
+        }
+      }
       for (let i = plies; i >= 0; i--) {
-        const n = book.nameAt(i === 0 ? game.startFen : game.history[i - 1].fenAfter);
-        if (n) return { ...n, ply: i };
+        const n = book.nameAt(fenAt(i));
+        if (n) return { ...n, ply: i, transposed: i > 0 && bookKey(game.startFen) === startKey };
       }
       return null;
     },
@@ -228,7 +271,8 @@ export function createBook(data) {
      * @param {string | Chess} pos
      * @param {number} [n]
      * @param {string | null} [current]
-     * @returns {{ label: string, group: string, lines: number, example: string }[]}
+     * @returns {{ label: string, group: string, lines: number, example: string,
+     *   target: { index: number, name: string, parts: number } }[]}  `target`: the line to steer to
      */
     leadsTo(pos, n = 3, current = null) {
       const root = nodeIndex(pos);
@@ -236,9 +280,13 @@ export function createBook(data) {
       const seen = new Set([root]);
       const stack = [root];
       const names = [];
+      const lis = [];
       while (stack.length) {
         const ni = stack.pop();
-        if (ni !== root) for (const li of data.nodes[ni][2]) names.push(data.lines[li][1]);
+        if (ni !== root) for (const li of data.nodes[ni][2]) {
+          names.push(data.lines[li][1]);
+          lis.push(li);
+        }
         for (const child of Object.values(data.nodes[ni][3])) {
           if (!seen.has(child)) {
             seen.add(child);
@@ -258,11 +306,59 @@ export function createBook(data) {
         const key = s.slice(0, i + 1).join(' | ');
         // The parts before s[i] are the current opening's own, so s[i] alone names it.
         const label = i === 0 ? s[0] : trimVariation(s[i]);
-        const gr = groups.get(key) ?? { label, group: key, lines: 0, example: names[k] };
+        const gr = groups.get(key) ?? { label, group: key, lines: 0, example: names[k], target: null };
         gr.lines++;
+        // The line to steer to for this group: its most general name (fewest name
+        // parts), then the shortest line.
+        const li = lis[k];
+        const t = gr.target;
+        const better = !t || s.length < t.parts || (s.length === t.parts && data.lines[li][2].length < data.lines[t.index][2].length);
+        if (better) gr.target = { index: li, name: names[k], parts: s.length };
         groups.set(key, gr);
       }
       return [...groups.values()].sort((a, b) => b.lines - a.lines || (a.group < b.group ? -1 : 1)).slice(0, n);
+    },
+    /**
+     * The book moves that lead from a position to the end of line `li`, following the
+     * tree (so a transposition counts), shortest first. [] when the position is already
+     * there; null when the line's end is not in the position's subtree.
+     * @param {string | Chess} p
+     * @param {number} li
+     * @returns {string[] | null}
+     */
+    routeTo(p, li) {
+      const root = nodeIndex(p);
+      const goal = endOf(li);
+      if (root === undefined || goal === undefined) return null;
+      const prev = new Map([[root, null]]);
+      const queue = [root];
+      while (queue.length) {
+        const ni = queue.shift();
+        if (ni === goal) {
+          const path = [];
+          for (let cur = ni; prev.get(cur); cur = prev.get(cur)[0]) path.unshift(prev.get(cur)[1]);
+          return path;
+        }
+        for (const [uci, child] of Object.entries(data.nodes[ni][3])) {
+          if (!prev.has(child)) {
+            prev.set(child, [ni, uci]);
+            queue.push(child);
+          }
+        }
+      }
+      return null;
+    },
+    /**
+     * Like search(), but only names whose line ends at the position or below it (the
+     * lines a game from here can still follow). Each name once.
+     * @param {string | Chess} p
+     * @param {string} query
+     */
+    searchFrom(p, query) {
+      const root = nodeIndex(p);
+      if (root === undefined) return [];
+      const nodes = subtree(root);
+      return book.search(query, (li) => nodes.has(endOf(li)));
     },
     /** A named line by index. */
     line: lineAt,
@@ -282,14 +378,16 @@ export function createBook(data) {
      * Search names (substring, case-insensitive; or an exact ECO code), each name once,
      * grouped by family.
      * @param {string} query
+     * @param {(index: number) => boolean} [keep]  only lines it accepts
      * @returns {{ family: string, lines: { index: number, eco: string, name: string }[] }[]}
      */
-    search(query) {
+    search(query, keep = null) {
       const q = query.trim().toLowerCase();
       const fams = new Map();
       const seen = new Set();
       data.lines.forEach(([eco, name], index) => {
         if (q && !name.toLowerCase().includes(q) && eco.toLowerCase() !== q) return;
+        if (keep && !keep(index)) return;
         if (seen.has(name)) return;
         seen.add(name);
         const f = familyOf(name);
@@ -307,6 +405,13 @@ export function createBook(data) {
 }
 
 /** @typedef {ReturnType<typeof createBook>} Book */
+
+/**
+ * A looked-up name as shown: "(by transposition)" when the game reached it by
+ * another move order than the named line's.
+ * @param {{ name: string, transposed?: boolean } | null} n
+ */
+export const displayName = (n) => (n ? (n.transposed ? `${n.name} (by transposition)` : n.name) : null);
 
 /**
  * Lazy loading: `load` (e.g. a fetch of openings.json) runs once, on first use; later

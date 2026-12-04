@@ -63,6 +63,7 @@ export function practiceStatus(line, game) {
 export function practiceDeviation(line, game, ply) {
   const path = line.uci;
   const moves = movesOf(game);
+  if (!fromStart(game)) return null; // lines are paths from the standard start
   if (ply >= path.length || ply >= moves.length || !isPrefix(moves.slice(0, ply), path)) return null;
   if (moves[ply] === path[ply]) return null;
   const h = game.history[ply];
@@ -76,6 +77,23 @@ export function practiceDeviation(line, game, ply) {
     fen: h.fenBefore,
     text: `You left the ${line.name} line here: it continues with ${sanLabel(san, h.color)}.`,
   };
+}
+
+/**
+ * A line to follow from the current position: the game's moves so far, then the
+ * book's route to the end of named line `index`. Practice steering (practiceReply,
+ * practiceDeviation, bookHints) then works on it unchanged. Null when the line can't
+ * be reached from here.
+ * @param {Book} book
+ * @param {GameLike} game
+ * @param {number} index
+ * @returns {BookLine | null}
+ */
+export function followLine(book, game, index) {
+  const route = book.routeTo(fenOf(game), index);
+  if (!route || !fromStart(game)) return null;
+  const l = book.line(index);
+  return { index, eco: l.eco, name: l.name, uci: [...movesOf(game), ...route] };
 }
 
 /**

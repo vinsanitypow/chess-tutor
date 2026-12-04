@@ -44,6 +44,7 @@ function build(el, h) {
     </div>
     <input type="search" placeholder="Search openings, e.g. Najdorf" aria-label="Search openings" autocomplete="off" autocapitalize="off" spellcheck="false" />
     <div class="results" aria-live="polite"></div>`;
+  // The overlay's results scroll inside it; the page itself never does.
   el._search = el.querySelector('input[type="search"]');
   el._results = el.querySelector('.results');
   el._search.addEventListener('input', () => results(el, h));
