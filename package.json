@@ -1,0 +1,26 @@
+{
+  "name": "chess-tutor",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/build-openings.mjs && vite build",
+    "preview": "vite preview",
+    "copy-engine": "node scripts/copy-engine.mjs",
+    "postinstall": "node scripts/copy-engine.mjs && node scripts/build-openings.mjs",
+    "build-openings": "node scripts/build-openings.mjs"
+  },
+  "devDependencies": {
+    "vite": "^8.4.0"
+  },
+  "dependencies": {
+    "chessground": "^9.2.1",
+    "chessops": "^0.15.2",
+    "stockfish": "^19.0.1"
+  },
+  "license": "GPL-3.0",
+  "engines": {
+    "node": ">=22"
+  }
+}

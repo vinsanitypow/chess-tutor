@@ -1,0 +1,114 @@
+// Opponent book moves and opening practice. Pure: runs in Node.
+//
+// Free play: while the game has never left the book, the opponent picks a book move
+// at random, weighted by `lines` (variety instead of the same game every time).
+// Practice: the player picks a named line and a colour. The opponent plays the
+// line's next move while the game is on the line's path; after the target (the
+// line's last position) it plays book moves inside the target's subtree, then
+// Stockfish once out of book.
+import { pickBookMove, bookKey } from './openings.js';
+import { stillInBook } from './phase.js';
+import { sanLabel } from './notation.js';
+import { uciToSan, START_FEN } from './game.js';
+
+/**
+ * @typedef {import('./openings.js').Book} Book
+ * @typedef {{ index: number, eco: string, name: string, uci: string[] }} BookLine
+ * @typedef {{ startFen: string, history: import('./game.js').HistoryEntry[] }} GameLike
+ */
+
+const isPrefix = (short, long) => short.length <= long.length && short.every((m, i) => m === long[i]);
+const movesOf = (game) => game.history.map((h) => h.uci);
+const fenOf = (game) => (game.history.length ? game.history.at(-1).fenAfter : game.startFen);
+const fromStart = (game) => bookKey(game.startFen) === bookKey(START_FEN);
+
+/**
+ * The opponent's move in practice mode, or null (then: free-play rules / Stockfish).
+ * @param {Book} book
+ * @param {BookLine} line
+ * @param {GameLike} game
+ * @param {() => number} [rand]
+ * @returns {{ uci: string, source: 'path' | 'book' } | null}
+ */
+export function practiceReply(book, line, game, rand = Math.random) {
+  if (!fromStart(game)) return null;
+  const moves = movesOf(game);
+  const path = line.uci;
+  if (moves.length < path.length) return isPrefix(moves, path) ? { uci: path[moves.length], source: 'path' } : null;
+  // At or past the target: book moves inside its subtree, while the game stays in book.
+  if (!isPrefix(path, moves) || !stillInBook(book, game, path.length)) return null;
+  const m = pickBookMove(book, fenOf(game), rand);
+  return m ? { uci: m.uci, source: 'book' } : null;
+}
+
+/**
+ * Whether the game is still on the line's path or has reached / passed its target.
+ * @param {BookLine} line
+ * @param {GameLike} game
+ */
+export function practiceStatus(line, game) {
+  const moves = movesOf(game);
+  const path = line.uci;
+  if (moves.length < path.length) return isPrefix(moves, path) ? 'on-path' : 'off-path';
+  return isPrefix(path, moves) ? 'reached' : 'off-path';
+}
+
+/**
+ * The player's move at `ply` left the practice line before its target: what the line
+ * continues with. Null if the move follows the line (or the line was already left).
+ * @param {BookLine} line
+ * @param {GameLike} game
+ * @param {number} ply
+ */
+export function practiceDeviation(line, game, ply) {
+  const path = line.uci;
+  const moves = movesOf(game);
+  if (ply >= path.length || ply >= moves.length || !isPrefix(moves.slice(0, ply), path)) return null;
+  if (moves[ply] === path[ply]) return null;
+  const h = game.history[ply];
+  const san = uciToSan(h.fenBefore, path[ply]);
+  return {
+    name: line.name,
+    uci: path[ply],
+    san,
+    color: h.color,
+    played: h.san,
+    fen: h.fenBefore,
+    text: `You left the ${line.name} line here: it continues with ${sanLabel(san, h.color)}.`,
+  };
+}
+
+/**
+ * The opponent's book move, if any: practice steering first (unless the player chose
+ * "Play on" after leaving the line), then free-play book moves when enabled.
+ * @param {{ book: Book | null, game: GameLike, practice?: { line: BookLine, offPath: boolean } | null,
+ *           opponentBook: boolean, rand?: () => number }} o
+ * @returns {{ uci: string, source: 'path' | 'book' } | null}
+ */
+export function bookReply({ book, game, practice = null, opponentBook, rand = Math.random }) {
+  if (!book) return null;
+  if (practice && !practice.offPath) {
+    const r = practiceReply(book, practice.line, game, rand);
+    if (r || practiceStatus(practice.line, game) !== 'off-path') return r;
+  }
+  if (!opponentBook || !stillInBook(book, game)) return null;
+  const m = pickBookMove(book, fenOf(game), rand);
+  return m ? { uci: m.uci, source: 'book' } : null;
+}
+
+/**
+ * Arrows for the player's book moves (book hints). In practice, on the path, only the
+ * line's next move.
+ * @param {Book | null} book
+ * @param {GameLike} game
+ * @param {{ line: BookLine, offPath: boolean } | null} [practice]
+ * @returns {{ orig: string, dest: string, brush: string }[]}
+ */
+export function bookHints(book, game, practice = null) {
+  if (!book || !stillInBook(book, game)) return [];
+  const arrow = (uci, brush) => ({ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush });
+  if (practice && !practice.offPath && practiceStatus(practice.line, game) === 'on-path') {
+    return [arrow(practice.line.uci[game.history.length], 'green')];
+  }
+  return book.bookMoves(fenOf(game)).slice(0, 3).map((m, i) => arrow(m.uci, i === 0 ? 'green' : 'paleGreen'));
+}

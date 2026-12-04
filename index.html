@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <meta name="theme-color" content="#2f3b52" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Tutor" />
+    <meta name="description" content="A chess coach that asks why you played each move." />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chess Tutor</title>
+  </head>
+  <body>
+    <button id="update-banner" class="update-banner" type="button" hidden>New version: tap to reload</button>
+    <main class="layout">
+      <section class="board-col">
+        <div id="opening-name" class="opening-name" hidden aria-live="polite"></div>
+        <div id="board" class="board"></div>
+        <div id="line-player" class="line-player" hidden></div>
+        <div id="status" class="status">Loading engines…</div>
+        <div class="game-actions">
+          <button id="undo" type="button" disabled>Undo</button>
+          <button id="try-again" type="button" disabled>Try again</button>
+        </div>
+        <div id="predict-note" class="predict-note" hidden aria-live="polite"></div>
+        <button id="claim-draw" class="claim" type="button" hidden>Claim draw</button>
+        <div id="coach" class="coach" hidden aria-live="polite"></div>
+      </section>
+
+      <section class="side-col">
+        <div class="controls">
+          <button id="new-game" type="button">New game</button>
+          <button id="change-opening" type="button" hidden>Change opening</button>
+          <label>
+            Play as
+            <select id="color">
+              <option value="white">White</option>
+              <option value="black">Black</option>
+            </select>
+          </label>
+          <button id="settings-toggle" class="gear" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings">⚙</button>
+        </div>
+        <div id="picker" class="picker" hidden></div>
+        <div id="settings" class="settings" hidden></div>
+
+        <div class="moves-wrap"><ol id="moves" class="moves"></ol></div>
+
+        <details id="analysis" class="analysis" hidden>
+          <summary>Debug: engine analysis</summary>
+          <div id="panel"></div>
+        </details>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
