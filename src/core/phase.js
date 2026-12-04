@@ -61,6 +61,17 @@ export const FOLLOW_CHOICES = 6;
 /** Names per line on the card ("Continues as", "Can still transpose to"). */
 export const CARD_NAMES = 3;
 
+/**
+ * Transpositions are only offered from this move on: in the first two moves nearly every
+ * family is still reachable, and naming them says nothing.
+ */
+export const TRANSPOSE_FROM_MOVE = 3;
+/** The reach of a position after a move with move number `n`: no transpositions before move 3. */
+const reachAfter = (book, fen, current, n) => {
+  const r = book.reach(fen, current);
+  return n < TRANSPOSE_FROM_MOVE ? { ...r, transposes: [] } : r;
+};
+
 /** The opening the game is in now: the deeper transposition name if there is one. */
 export const currentName = (n) => n?.deeper?.name ?? n?.name ?? null;
 
@@ -113,7 +124,7 @@ export function openingFacts(book, game, ply, follow = null) {
       : null;
   if (!leaves) {
     const leads = book.leadsTo(h.fenAfter, FOLLOW_CHOICES, after?.name ?? null);
-    const reach = book.reach(h.fenAfter, currentName(after));
+    const reach = reachAfter(book, h.fenAfter, currentName(after), moveNo(h.fenBefore));
     const pick = (g) => ({ label: g.label, name: g.target.name, index: g.target.index });
     return {
       ...base,
@@ -227,7 +238,7 @@ export function tickerLine(book, game) {
   }
   const now = book.lookup(game);
   const name = displayName(now);
-  const r = book.reach(h.fenAfter, currentName(now));
+  const r = reachAfter(book, h.fenAfter, currentName(now), moveNo(h.fenBefore));
   const pick = (g) => ({ label: g.label, name: g.target.name, index: g.target.index });
   const text = name ? `${move} · Book · ${name}` : `${move} · Book`;
   const count = r.transposes.length;

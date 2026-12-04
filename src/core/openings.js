@@ -33,11 +33,13 @@ export const DEEPER_PLIES = 4;
 /** "Can transpose to": other families reachable within this many plies of book moves. */
 export const TRANSPOSE_PLIES = 6;
 /**
- * …by at least this many named lines. A family reachable by one stray line (1.e4 can
+ * …by at least this many named lines. A family reachable by a few stray lines (1.e4 can
  * reach a "Barnes Opening: Walkerling") is noise for the player, not a transposition
  * worth knowing.
  */
-export const TRANSPOSE_MIN_LINES = 2;
+export const TRANSPOSE_MIN_LINES = 5;
+/** At most this many transposition families are listed (most named lines first). */
+export const TRANSPOSE_MAX = 2;
 export const BOOK_SOURCE = 'lichess-org/chess-openings';
 export const BOOK_LICENSE = 'CC0-1.0';
 
@@ -378,7 +380,7 @@ export function createBook(data) {
      * - `transposes`: other opening FAMILIES reachable within `plies` book moves, by
      *   named lines whose own move order does NOT pass through this position (the game
      *   would get there by another order), at least TRANSPOSE_MIN_LINES of them. One
-     *   entry per family, most lines first; its
+     *   entry per family, most lines first, at most TRANSPOSE_MAX; its
      *   `target` is the family's most general name there (the line to steer to).
      * @param {string | Chess} pos
      * @param {string | null} current  the game's opening name (its family is "this one")
@@ -423,7 +425,7 @@ export function createBook(data) {
       const continues = book.leadsTo(pos, n, current, (li) => !isTransposition(li));
       // A family the game also reaches by its own move order is a continuation.
       const own = new Set(continues.map((c) => fam(c.example)));
-      const transposes = [...fams.values()].filter((f) => !own.has(f.label) && f.lines >= TRANSPOSE_MIN_LINES).sort((a, b) => b.lines - a.lines || (a.group < b.group ? -1 : 1));
+      const transposes = [...fams.values()].filter((f) => !own.has(f.label) && f.lines >= TRANSPOSE_MIN_LINES).sort((a, b) => b.lines - a.lines || (a.group < b.group ? -1 : 1)).slice(0, TRANSPOSE_MAX);
       return { continues, transposes };
     },
     /**
