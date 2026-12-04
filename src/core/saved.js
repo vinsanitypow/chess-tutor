@@ -18,7 +18,10 @@ export const GAME_KEY = 'chess-tutor:game:v1';
  *   records: object[],
  *   retry: { ply: number, attempt: number } | null,
  *   practice: { name: string, color: 'white' | 'black', offPath: boolean, follow?: boolean, uci?: string[] } | null,
+ *   meta?: { id: string, startedAt: string } | null,
  * }} SavedGame
+ *   `meta`: the game's archive id and start time (core/archive.js), so a resumed game
+ *   is archived as the same game.
  *   `practice.follow`: a line chosen mid-game; its `uci` path (the game's moves, then
  *   the book's route) is kept, since it is not the line's own move order.
  */
@@ -38,6 +41,7 @@ export function snapshot(s) {
     playerColor: s.playerColor,
     records: s.records,
     retry: s.retry,
+    meta: s.meta ?? null,
     practice: s.practice
       ? {
           name: s.practice.line.name,
@@ -80,5 +84,6 @@ export function restore(raw) {
   if (practice && p.follow) {
     practice = Array.isArray(p.uci) && p.uci.every((m) => typeof m === 'string') ? { ...practice, follow: true, uci: p.uci } : null;
   }
-  return { v: 1, startFen: game.startFen, moves: s.moves, playerColor: s.playerColor, records, retry, practice, game };
+  const meta = s.meta && typeof s.meta.id === 'string' && typeof s.meta.startedAt === 'string' ? { id: s.meta.id, startedAt: s.meta.startedAt } : null;
+  return { v: 1, startFen: game.startFen, moves: s.moves, playerColor: s.playerColor, records, retry, practice, meta, game };
 }

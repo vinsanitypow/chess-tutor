@@ -22,6 +22,22 @@ import { toLegalMove } from './game.js';
  */
 
 export const BOOK_VERSION = 1;
+/**
+ * A name reached by transposition is shown next to the move-order name when its named
+ * line is at least this many plies longer ("Zukertort Opening → transposes to Queen's
+ * Gambit Declined: Three Knights Variation"). 1.e4 d6 2.Nf3 Bg4 (Pirc Defense, 2 plies,
+ * vs Zukertort Opening: Wade Defense, 4) stays plain; 1.Nf3 Nf6 2.c4 e6 3.Nc3 d5 4.d4
+ * (Zukertort Opening, 1, vs the QGD Three Knights, 7) shows both.
+ */
+export const DEEPER_PLIES = 4;
+/** "Can transpose to": other families reachable within this many plies of book moves. */
+export const TRANSPOSE_PLIES = 6;
+/**
+ * …by at least this many named lines. A family reachable by one stray line (1.e4 can
+ * reach a "Barnes Opening: Walkerling") is noise for the player, not a transposition
+ * worth knowing.
+ */
+export const TRANSPOSE_MIN_LINES = 2;
 export const BOOK_SOURCE = 'lichess-org/chess-openings';
 export const BOOK_LICENSE = 'CC0-1.0';
 
@@ -141,10 +157,13 @@ export function shortName(name) {
   return g.slice(i + 1).trim().replace(/ Variations?$/, '') || familyOf(name);
 }
 
-/** "Sicilian Defense: Najdorf Variation, English Attack" → ["Sicilian Defense", "Najdorf Variation", "English Attack"]. */
+/**
+ * "Sicilian Defense: Najdorf Variation, English Attack" → ["Sicilian Defense", "Najdorf Variation", "English Attack"];
+ * "King's Indian Attack, with Bf5" → ["King's Indian Attack", "with Bf5"].
+ */
 const segments = (name) => {
   const i = name.indexOf(':');
-  if (i < 0) return [name.trim()];
+  if (i < 0) return name.split(',').map((x) => x.trim());
   return [name.slice(0, i).trim(), ...name.slice(i + 1).split(',').map((x) => x.trim())];
 };
 const trimVariation = (x) => x.replace(/ Variations?$/, '') || x;
@@ -157,6 +176,8 @@ const commonPrefix = (segs) => {
 
 /** The most specific of several names for one position (the longest). */
 const pickName = (list) => list.reduce((a, b) => (b.name.length > a.name.length ? b : a));
+/** How many groups reach() lists as "continues as". */
+const FOLLOW_N = 6;
 
 /**
  * Wrap the JSON data with an index and the book queries.
@@ -170,6 +191,24 @@ export function createBook(data) {
 
   /** Names whose line ends at a node. @returns {OpeningName[]} */
   const namesAt = (ni) => data.nodes[ni][2].map((li) => ({ name: data.lines[li][1], eco: data.lines[li][0] }));
+  /** Plies of the shortest named line with this name ending at node `ni`. */
+  const depthOf = (ni, name) =>
+    Math.min(...data.nodes[ni][2].filter((li) => data.lines[li][1] === name).map((li) => (data.lines[li][2] ? data.lines[li][2].split(' ').length : 0)));
+  /** Line index -> the nodes its own move order passes through (cached). */
+  const pathCache = new Map();
+  const pathOf = (li) => {
+    if (!pathCache.has(li)) {
+      const nodes = new Set([0]);
+      let cur = 0;
+      for (const uci of data.lines[li][2] ? data.lines[li][2].split(' ') : []) {
+        cur = data.nodes[cur][3][uci];
+        if (cur === undefined) break;
+        nodes.add(cur);
+      }
+      pathCache.set(li, nodes);
+    }
+    return pathCache.get(li);
+  };
 
   const startKey = bookKey(INITIAL_FEN);
   /** Node index -> named lines ending in its subtree (itself included), cached. */
@@ -225,10 +264,12 @@ export function createBook(data) {
      * The most specific name reached so far in a game, by move order first: the last
      * position whose named line is exactly the game's moves up to there. Only when no
      * such name exists, the last named position reached by transposition
-     * (`transposed`: true; see displayName).
+     * (`transposed`: true; see displayName). A move-order name also carries `deeper`:
+     * the last name reached by position after it, when that name's line is at least
+     * DEEPER_PLIES longer (the game has transposed into something more specific).
      * @param {{ startFen: string, history: { fenAfter: string, uci: string }[] }} game
      * @param {number} [plies]  only the first `plies` moves
-     * @returns {(OpeningName & { ply: number, transposed: boolean }) | null}
+     * @returns {(OpeningName & { ply: number, transposed: boolean, deeper?: OpeningName & { ply: number } }) | null}
      *   `ply`: moves played when it was reached
      */
     lookup(game, plies = game.history.length) {
@@ -240,7 +281,17 @@ export function createBook(data) {
           if (ni === undefined) continue;
           const order = moves.slice(0, i).join(' ');
           const list = data.nodes[ni][2].filter((li) => data.lines[li][2] === order).map((li) => ({ name: data.lines[li][1], eco: data.lines[li][0] }));
-          if (list.length) return { ...pickName(list), ply: i, transposed: false };
+          if (!list.length) continue;
+          const found = { ...pickName(list), ply: i, transposed: false };
+          // A deeper name reached by position since then?
+          for (let j = plies; j > i; j--) {
+            const nj = nodeIndex(fenAt(j));
+            if (nj === undefined || !data.nodes[nj][2].length) continue;
+            const other = pickName(namesAt(nj));
+            if (other.name !== found.name && depthOf(nj, other.name) - depthOf(ni, found.name) >= DEEPER_PLIES) found.deeper = { ...other, ply: j };
+            break;
+          }
+          return found;
         }
       }
       for (let i = plies; i >= 0; i--) {
@@ -271,10 +322,11 @@ export function createBook(data) {
      * @param {string | Chess} pos
      * @param {number} [n]
      * @param {string | null} [current]
+     * @param {((li: number) => boolean) | null} [keep]  only the named lines it accepts
      * @returns {{ label: string, group: string, lines: number, example: string,
      *   target: { index: number, name: string, parts: number } }[]}  `target`: the line to steer to
      */
-    leadsTo(pos, n = 3, current = null) {
+    leadsTo(pos, n = 3, current = null, keep = null) {
       const root = nodeIndex(pos);
       if (root === undefined) return [];
       const seen = new Set([root]);
@@ -284,6 +336,7 @@ export function createBook(data) {
       while (stack.length) {
         const ni = stack.pop();
         if (ni !== root) for (const li of data.nodes[ni][2]) {
+          if (keep && !keep(li)) continue;
           names.push(data.lines[li][1]);
           lis.push(li);
         }
@@ -317,6 +370,61 @@ export function createBook(data) {
         groups.set(key, gr);
       }
       return [...groups.values()].sort((a, b) => b.lines - a.lines || (a.group < b.group ? -1 : 1)).slice(0, n);
+    },
+    /**
+     * Where a position can go, split in two:
+     * - `continues`: leadsTo() minus the transpositions (lines in the current family, and
+     *   lines whose own move order passes through this position);
+     * - `transposes`: other opening FAMILIES reachable within `plies` book moves, by
+     *   named lines whose own move order does NOT pass through this position (the game
+     *   would get there by another order), at least TRANSPOSE_MIN_LINES of them. One
+     *   entry per family, most lines first; its
+     *   `target` is the family's most general name there (the line to steer to).
+     * @param {string | Chess} pos
+     * @param {string | null} current  the game's opening name (its family is "this one")
+     * @param {{ n?: number, plies?: number }} [o]
+     */
+    reach(pos, current, { n = FOLLOW_N, plies = TRANSPOSE_PLIES } = {}) {
+      const root = nodeIndex(pos);
+      if (root === undefined) return { continues: [], transposes: [] };
+      // "Queen's Indian Defense, with e3" belongs to the Queen's Indian Defense.
+      const fam = (name) => name.split(/[:,]/)[0].trim();
+      const family = current ? fam(current) : null;
+      const through = (li) => pathOf(li).has(root);
+      const isTransposition = (li) => !through(li) && fam(data.lines[li][1]) !== family;
+      // Breadth-first to `plies` deep: names ending there that transpose.
+      const depth = new Map([[root, 0]]);
+      const queue = [root];
+      const fams = new Map();
+      while (queue.length) {
+        const ni = queue.shift();
+        const d = depth.get(ni);
+        if (ni !== root) {
+          for (const li of data.nodes[ni][2]) {
+            if (!isTransposition(li)) continue;
+            const name = data.lines[li][1];
+            const f = fam(name);
+            const entry = fams.get(f) ?? { label: f, group: f, lines: 0, example: name, target: null };
+            entry.lines++;
+            const parts = segments(name).length;
+            const t = entry.target;
+            if (!t || parts < t.parts || (parts === t.parts && d < t.depth)) entry.target = { index: li, name, parts, depth: d };
+            fams.set(f, entry);
+          }
+        }
+        if (d >= plies) continue;
+        for (const child of Object.values(data.nodes[ni][3])) {
+          if (!depth.has(child)) {
+            depth.set(child, d + 1);
+            queue.push(child);
+          }
+        }
+      }
+      const continues = book.leadsTo(pos, n, current, (li) => !isTransposition(li));
+      // A family the game also reaches by its own move order is a continuation.
+      const own = new Set(continues.map((c) => fam(c.example)));
+      const transposes = [...fams.values()].filter((f) => !own.has(f.label) && f.lines >= TRANSPOSE_MIN_LINES).sort((a, b) => b.lines - a.lines || (a.group < b.group ? -1 : 1));
+      return { continues, transposes };
     },
     /**
      * The book moves that lead from a position to the end of line `li`, following the
@@ -408,10 +516,12 @@ export function createBook(data) {
 
 /**
  * A looked-up name as shown: "(by transposition)" when the game reached it by
- * another move order than the named line's.
- * @param {{ name: string, transposed?: boolean } | null} n
+ * another move order than the named line's; "A → transposes to B" when a much more
+ * specific name was reached by transposition after the move-order name (`deeper`).
+ * @param {{ name: string, transposed?: boolean, deeper?: { name: string } } | null} n
  */
-export const displayName = (n) => (n ? (n.transposed ? `${n.name} (by transposition)` : n.name) : null);
+export const displayName = (n) =>
+  n ? (n.transposed ? `${n.name} (by transposition)` : n.deeper ? `${n.name} → transposes to ${n.deeper.name}` : n.name) : null;
 
 /**
  * Lazy loading: `load` (e.g. a fetch of openings.json) runs once, on first use; later

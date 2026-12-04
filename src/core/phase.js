@@ -7,6 +7,7 @@
 // the game, even if a later position is in the book again.
 import { groupOf, displayName, shortName } from './openings.js';
 import { sanLabel } from './notation.js';
+import { play } from './game.js';
 
 /** The last move number of the opening phase. */
 export const PHASE_MAX_MOVE = 12;
@@ -57,6 +58,11 @@ export function currentOpening(book, game) {
 
 /** Number of named lines offered when the player chooses a line to follow. */
 export const FOLLOW_CHOICES = 6;
+/** Names per line on the card ("Continues as", "Can still transpose to"). */
+export const CARD_NAMES = 3;
+
+/** The opening the game is in now: the deeper transposition name if there is one. */
+export const currentName = (n) => n?.deeper?.name ?? n?.name ?? null;
 
 const isPrefix = (short, long) => short.length <= long.length && short.every((m, i) => m === long[i]);
 
@@ -107,10 +113,14 @@ export function openingFacts(book, game, ply, follow = null) {
       : null;
   if (!leaves) {
     const leads = book.leadsTo(h.fenAfter, FOLLOW_CHOICES, after?.name ?? null);
+    const reach = book.reach(h.fenAfter, currentName(after));
+    const pick = (g) => ({ label: g.label, name: g.target.name, index: g.target.index });
     return {
       ...base,
       inBook: true,
       name: displayName(after),
+      // The opening the game is in now (a deeper transposition counts), for "Fits the …".
+      current: currentName(after),
       // The position's own name (any move order) for "leaves the Najdorf for the
       // Scheveningen": here the position matters, not how the game got there.
       short: (() => {
@@ -121,7 +131,11 @@ export function openingFacts(book, game, ply, follow = null) {
       following,
       leadsTo: leads.slice(0, 3).map((g) => g.label),
       // Lines the player can choose to follow from here (label, and the line to steer to).
-      choices: leads.map((g) => ({ label: g.label, name: g.target.name, index: g.target.index })),
+      choices: leads.map(pick),
+      // The same subtree split in two (the card and the ticker sheet): lines of this
+      // opening, and other families reachable within a few book moves by another order.
+      continues: reach.continues.slice(0, CARD_NAMES).map(pick),
+      transposes: reach.transposes.slice(0, CARD_NAMES).map(pick),
       bookMoves: book.bookMoves(h.fenBefore).slice(0, BOOK_CHOICES).map(({ uci, san }) => ({ uci, san })),
     };
   }
@@ -185,4 +199,82 @@ export function opponentLeftBook(book, game, ply) {
 export function stillInBook(book, game, fromPly = 0) {
   if (fromPly === 0 && !book.isBook(game.startFen)) return false;
   return game.history.slice(fromPly).every((h) => book.isBook(h.fenAfter));
+}
+
+/**
+ * The opening ticker: one line on the last move (either side) while the opening phase
+ * covers it, else null (the strip then shows the last move pair).
+ * "2…e6 · Book · French Defense", "2…h5 · Out of book (last: Dutch Defense)".
+ * `transposes` / `continues`: where the position can go (book.reach), for the sheet;
+ * `count`: the number of other families it can still transpose into ("⇄ 2").
+ * @param {Book | null} book
+ * @param {GameLike} game
+ */
+export function tickerLine(book, game) {
+  if (!book || !game.history.length) return null;
+  const phase = openingPhase(book, game);
+  if (!phase.startInBook) return null;
+  const last = game.history.length - 1;
+  const end = phase.end;
+  // The move that left the book still gets its line; anything after the phase doesn't.
+  if (end && !(end.ply === last && end.reason === 'left-book')) return null;
+  const h = game.history[last];
+  const move = sanLabel(h.san, h.color, moveNo(h.fenBefore));
+  if (!book.isBook(h.fenAfter)) {
+    const before = book.lookup(game, last);
+    const text = `${move} · Out of book${before ? ` (last: ${displayName(before)})` : ''}`;
+    return { kind: 'out', color: h.color, move, name: before ? displayName(before) : null, text, full: text, count: 0, continues: [], transposes: [] };
+  }
+  const now = book.lookup(game);
+  const name = displayName(now);
+  const r = book.reach(h.fenAfter, currentName(now));
+  const pick = (g) => ({ label: g.label, name: g.target.name, index: g.target.index });
+  const text = name ? `${move} · Book · ${name}` : `${move} · Book`;
+  const count = r.transposes.length;
+  return {
+    kind: 'book', color: h.color, move, name, text,
+    full: count ? `${text} ⇄ ${count}` : text,
+    count,
+    continues: r.continues.map(pick),
+    transposes: r.transposes.map(pick),
+  };
+}
+
+/**
+ * Book status of the move at `ply` while the opening phase was on before it (else
+ * null): in book with the line's name, or out of book.
+ * @param {Book | null} book
+ * @param {GameLike} game
+ * @param {number} [ply]
+ */
+export function moveBookStatus(book, game, ply = game.history.length - 1) {
+  if (!book || ply < 0 || ply >= game.history.length) return null;
+  if (!openingPhase(book, { startFen: game.startFen, history: game.history.slice(0, ply) }).on) return null;
+  const h = game.history[ply];
+  const base = { san: h.san, color: h.color, uci: h.uci };
+  if (!book.isBook(h.fenAfter)) return { ...base, inBook: false, name: null, short: null };
+  const n = book.lookup(game, ply + 1);
+  const name = currentName(n);
+  return { ...base, inBook: true, name, short: name ? shortName(name) : null };
+}
+
+/**
+ * Book status of the moves the prediction card names: the guess and the best reply,
+ * from the position after the player's move. Null outside the opening phase.
+ * @param {Book | null} book
+ * @param {import('./game.js').Game} gameAfter  the game after the player's move
+ * @param {string | null} guessUci
+ * @param {string | null} bestUci
+ */
+export function predictionBook(book, gameAfter, guessUci, bestUci) {
+  if (!book || !openingPhase(book, gameAfter).on) return null;
+  const status = (uci) => {
+    if (!uci) return null;
+    try {
+      return moveBookStatus(book, play(gameAfter, uci));
+    } catch {
+      return null;
+    }
+  };
+  return { guess: status(guessUci), best: status(bestUci) };
 }

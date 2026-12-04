@@ -5,11 +5,15 @@
 // tag; "Follow the opening" then asks which line) → "What will they play?" prediction
 // on the board (goes in on release, after a 2-second undo bar) → card 1, your move
 // (bad moves lead with Why; lines can be played on the board) → Next → card 2, your
-// prediction → Continue → opponent replies → the "You predicted …" line. Skip goes
-// straight to the reply. Undo / Try again take moves back.
+// prediction → Continue → opponent replies → the "You predicted …" line.
+// Feedback is always on: a move without questions (not asked, or Skip) still gets
+// card 1, shown while the opponent replies and kept until the player's next move;
+// only mistakes and blunders stop the game for it. Undo / Try again take moves back.
 //
-// Layout: one top bar, the board, a one-line move strip and one bottom panel that
-// shows one thing at a time; cards page by tap (ui/card.js).
+// Layout: one top bar, the board, a one-line strip (the opening ticker in the opening,
+// else the last move pair; tap for the sheet) and one bottom panel that shows one
+// thing at a time; cards page by tap (ui/card.js). Finished and abandoned games go to
+// the archive (IndexedDB, core/archive.js).
 import './style.css';
 import * as G from './core/game.js';
 import { normalizeScore } from './core/uci.js';
@@ -17,7 +21,7 @@ import { bestScore, terminalScore, winLoss, moveRank, classify } from './core/as
 import { moveFacts, factsSummary } from './core/facts.js';
 import { gradeTags, missed, validateTags } from './core/grade.js';
 import { buildFeedback, predictionFeedback, withPrediction, withPractice } from './core/feedback.js';
-import { splitCards } from './core/cards.js';
+import { splitCards, passiveCard, pausesGame } from './core/cards.js';
 import { gradePrediction, matchPrediction, PREDICTION_DEPTH, PREDICTION_MOVETIME } from './core/predict.js';
 import { sanLabel } from './core/notation.js';
 import { snapshot, restore, GAME_KEY } from './core/saved.js';
@@ -25,7 +29,8 @@ import { registerServiceWorker } from './pwa/register.js';
 import { criticalMoment } from './core/critical.js';
 import { parseSettings, questionsFor, SETTINGS_KEY, parsePractice, PRACTICE_KEY } from './core/settings.js';
 import { lazyBook, displayName } from './core/openings.js';
-import { openingPhase, openingFacts, currentOpening, opponentLeftBook } from './core/phase.js';
+import { openingPhase, openingFacts, currentOpening, opponentLeftBook, tickerLine, moveBookStatus, predictionBook } from './core/phase.js';
+import { gameRecord, exportGames, idbStore, memoryStore, newGameId } from './core/archive.js';
 import { bookReply, bookHints, practiceDeviation, practiceStatus, followLine } from './core/practice.js';
 import { lineFrames, numberedMoves } from './core/line.js';
 import { Engine } from './engine/engine.js';
@@ -36,6 +41,8 @@ import { cardNextPage } from './ui/card.js';
 import { renderSettings } from './ui/settings.js';
 import { renderPicker, resetPicker } from './ui/picker.js';
 import { renderLineSearch } from './ui/linesearch.js';
+import { renderSheet } from './ui/sheet.js';
+import { trackViewport, unscroll } from './ui/viewport.js';
 
 /** Analyst limits: the search stops at whichever is reached first (verified in Node). */
 const ANALYST_DEPTH = 14;
@@ -69,8 +76,12 @@ const els = {
   changeOpening: $('change-opening'),
   picker: $('picker'),
   lineSearch: $('line-search'),
-  movesOverlay: $('moves-overlay'),
+  sheet: $('sheet'),
+  sheetOpening: $('sheet-opening'),
   moves: $('moves'),
+  gamesCount: $('games-count'),
+  exportGames: $('export-games'),
+  deleteGames: $('delete-games'),
 };
 
 /**
@@ -108,7 +119,10 @@ const opponent = new Engine('opponent');
  *   classification: string | null,
  *   asked: { why: boolean, predict: boolean, critical: boolean } | null,
  *   prediction: { uci: string | null, san: string | null, grade: string, rank: number | null } | null,
- *   opponentActual: { uci: string, san: string, matchedPrediction: boolean, undone?: boolean } | null,
+ *   opponentActual: { uci: string, san: string, matchedPrediction: boolean, undone?: boolean, book?: string | null } | null,
+ *   win: { before: number, after: number, loss: number } | null,   // the mover's win%
+ *   inBook: boolean | null,   // the position after the move is in the opening book
+ *   onLine: boolean | null,   // it keeps to the followed / practised line (null: none)
  *   ply: number,        // index of the move in the game's history
  *   attempt: number,    // 1, or 2+ after Try again at the same ply (stats use attempt 1)
  *   retried: boolean,   // Try again was used on this attempt
@@ -177,9 +191,23 @@ const state = {
   practice: null,
   /** The last practised opening and colour (localStorage). */
   practiceChoice: loadPractice(),
+  /**
+   * Card 1 for a move without questions, shown while the game goes on (until the
+   * player's next move). Null when there is none.
+   * `stale`: the opponent has replied since, so its arrows are off the board.
+   * @type {null | { card: import('./core/cards.js').Card, ply: number, stale?: boolean }}
+   */
+  passive: null,
+  /** The opening ticker for the current game position (cached per game object). */
+  ticker: /** @type {{ game: G.Game | null, value: ReturnType<typeof tickerLine> }} */ ({ game: null, value: null }),
+  /** This game's archive id and start time (core/archive.js). */
+  meta: /** @type {{ id: string, startedAt: string }} */ ({ id: newGameId(), startedAt: new Date().toISOString() }),
+  /** What was last archived ("id:plies:status"), so a game isn't stored twice. */
+  archivedKey: '',
+  gamesCount: /** @type {number | null} */ (null),
   pickerOpen: false,
   lineSearchOpen: false,
-  movesOpen: false,
+  sheetOpen: false,
   nameOpen: false,
   /** Book hint arrows are on the board. */
   hintsShown: false,
@@ -195,7 +223,14 @@ const board = createBoard(els.board, {
     if (currentCard()?.last !== 'deviation') onContinue();
   },
 });
-const currentCard = () => state.cards?.[state.cardIndex] ?? null;
+/** The card on screen: the coaching card, else the passive one (no stage). */
+const currentCard = () => {
+  if (state.stage === 'feedback') return state.cards?.[state.cardIndex] ?? null;
+  return !state.stage && passiveShown() ? state.passive.card : null;
+};
+/** The passive card shows while the game is on and nothing else needs the panel. */
+const passiveShown = () =>
+  Boolean(state.passive && !state.stage && state.ready && !state.error && G.status(state.game) === 'playing' && !G.claimable(state.game));
 
 // ---------- settings ----------
 
@@ -330,13 +365,18 @@ function render() {
     { open: state.lineSearchOpen && state.stage === 'linepick', search: state.book && p ? (q) => state.book.searchFrom(p.move.fenAfter, q) : null },
     { onPick: onFollowPick, onClose: () => ((state.lineSearchOpen = false), render()) },
   );
-  els.movesOverlay.hidden = !state.movesOpen;
-  if (state.movesOpen) renderMoves(els.moves, g.history, Number(g.startFen.split(' ')[5]) || 1);
+  els.sheet.hidden = !state.sheetOpen;
+  if (state.sheetOpen) {
+    renderSheet(els.sheetOpening, { ticker: ticker(), chosen: state.practice?.follow ? state.practice.line.name : null }, { onFollow: onSheetFollow });
+    renderMoves(els.moves, g.history, Number(g.startFen.split(' ')[5]) || 1);
+  }
+  if (els.gamesCount) els.gamesCount.textContent = state.gamesCount === null ? '' : `${state.gamesCount} saved game${state.gamesCount === 1 ? '' : 's'}`;
   els.analysis.hidden = !state.settings.debug;
   renderAnalysis(els.analysisPanel, state.panel);
   els.settings.hidden = !state.settingsOpen;
   els.gear.setAttribute('aria-expanded', String(state.settingsOpen));
   renderSettings(els.settingsForm, state.settings, onSettingsChange);
+  unscroll();
 }
 
 /** What the bottom panel shows: one thing at a time. */
@@ -344,16 +384,19 @@ function panelView() {
   const p = state.pending;
   const s = state.stage;
   const critical = Boolean(p?.questions?.critical);
-  const card = s === 'feedback' ? currentCard() : null;
+  const card = currentCard();
   if (card) {
     const L = state.line;
+    const g = state.game;
     return {
       mode: 'card',
       card,
-      index: state.cardIndex,
-      count: state.cards.length,
+      index: s === 'feedback' ? state.cardIndex : 0,
+      count: s === 'feedback' ? state.cards.length : 1,
       line: L && { title: L.title, index: L.index, length: L.frames.length - 1, playing: L.playing },
       chosen: state.practice?.follow ? state.practice.line.name : null,
+      // A passive card's foot says whose move it is (the status line is hidden).
+      status: card.last === 'passive' ? (state.thinking || G.turn(g) !== state.playerColor ? 'They’re thinking…' : G.isCheck(g) ? 'Your move · check' : 'Your move') : '',
     };
   }
   if (s === 'deciding') return { mode: 'wait', text: 'One moment…', critical: false };
@@ -431,11 +474,23 @@ function renderTopBar() {
   els.nameFull.hidden = !(state.nameOpen && full);
 }
 
-/** The strip under the board: the last move pair, or a playing line's moves. */
+/** The opening ticker for the current position (computed once per position). */
+function ticker() {
+  if (state.ticker.game !== state.game) state.ticker = { game: state.game, value: tickerLine(state.book, state.game) };
+  return state.ticker.value;
+}
+
+/**
+ * The strip under the board: the opening ticker during the opening phase, else the
+ * last move pair; a playing line's moves while the line player runs.
+ */
 function renderStrip() {
   const L = state.line;
   let html;
-  if (L) {
+  const tk = L ? null : ticker();
+  if (tk) {
+    html = `<span class="tk-main">${esc(tk.text)}</span>${tk.count ? `<span class="tk-x" aria-label="Can transpose to ${tk.count} other openings">⇄ ${tk.count}</span>` : ''}`;
+  } else if (L) {
     html = L.caption
       .map((m, i) => {
         const text = `${m.num}${esc(m.san)}`;
@@ -457,6 +512,8 @@ function renderStrip() {
     els.strip.innerHTML = html;
   }
   els.strip.classList.toggle('line', Boolean(L));
+  els.strip.classList.toggle('ticker', Boolean(tk));
+  els.strip.setAttribute('aria-label', tk ? `${tk.full}. Show the opening and the move list` : 'Show the move list');
 }
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -591,6 +648,11 @@ function onBoardMove(orig, dest) {
   }
   state.game = next;
   state.note = '';
+  // The previous move's passive card stays until this move: now it goes.
+  if (state.passive) {
+    stopLine();
+    state.passive = null;
+  }
   const move = G.lastMove(next);
   const ply = prev.history.length;
   // After Try again, the new move is the next attempt of the same ply.
@@ -602,6 +664,7 @@ function onBoardMove(orig, dest) {
     tags: null, skipped: false, grades: null, facts: null, classification: null,
     asked: null, prediction: null, opponentActual: null,
     ply, attempt, retried: false, undone: false,
+    win: null, inBook: null, onLine: null,
   };
   state.records.push(record);
   // The analyst starts on the new position at once (the "before" was prefetched).
@@ -611,6 +674,8 @@ function onBoardMove(orig, dest) {
   // The line the player was following before this move (practice, or chosen mid-game).
   const follow = pr && !pr.offPath ? { name: pr.line.name, uci: pr.line.uci } : null;
   const opening = openingFacts(book, next, ply, follow);
+  record.inBook = book ? book.isBook(move.fenAfter) : null;
+  record.onLine = opening?.following ? opening.following.on : null;
   const factsP = factsFor(move, analyses, prev.vacated, opening);
   factsP.catch(fail);
   /** @type {Pending} */
@@ -655,8 +720,11 @@ async function decideQuestions(p, beforeP) {
   p.record.asked = p.questions;
   if (p.questions.why) state.stage = 'tags';
   else if (p.questions.predict) state.stage = 'predict';
-  else if (p.deviation) return showCard(p); // a practice deviation is always shown
-  else return silentSkip(p);
+  else {
+    // No questions: the feedback still comes (passive unless the move must pause).
+    p.unasked = true;
+    return showCard(p);
+  }
   render();
 }
 
@@ -721,9 +789,18 @@ function onFollowNone() {
 
 /** A name in the card's "keeps these open" line: follow it (tap again to stop). */
 function onCardFollow(index, name) {
-  if (state.stage !== 'feedback') return;
+  if (!currentCard()) return;
   if (state.practice?.follow && state.practice.line.name === name) state.practice = null;
   else followFrom(index);
+  render();
+}
+
+/** A name in the ticker sheet: follow it (tap the followed one again to stop). */
+function onSheetFollow(index, name) {
+  if (state.practice?.follow && state.practice.line.name === name) state.practice = null;
+  else if (!followFrom(index)) return;
+  state.sheetOpen = false;
+  saveGame();
   render();
 }
 
@@ -793,22 +870,35 @@ async function showCard(p) {
   if (state.pending !== p) return; // new game or draw claim meanwhile
   const tags = p.tags ?? [];
   const grades = tags.length ? gradeTags(tags, facts) : [];
-  let fb = buildFeedback(facts, grades, missed(facts, tags));
+  // No tag given: the card reports what the move does, without a grade.
+  let fb = buildFeedback(facts, grades, missed(facts, tags), { effects: true });
+  const e = facts.engine;
   Object.assign(p.record, {
     tags: p.tags,
     grades: p.tags ? grades : null,
     facts: factsSummary(facts),
-    classification: facts.engine?.classification ?? null,
+    classification: e?.classification ?? null,
+    win: e ? { before: e.evalBefore.winPct, after: e.evalAfter.winPct, loss: e.loss } : null,
   });
-  if (p.questions.predict) {
+  if (p.questions.predict && !p.unasked) {
     // The extra search of the guess is used only if it has already finished.
     const guessed = p.guessP ? await ifReady(p.guessP) : undefined;
     const pred = gradePrediction(p.guess?.uci ?? null, after?.lines, p.move.fenAfter, guessed ? guessed.lines : null);
     p.record.prediction = { uci: pred.uci, san: pred.san, grade: pred.grade, rank: pred.rank };
-    fb = withPrediction(fb, predictionFeedback(pred));
+    const bk = pred.uci ? predictionBook(state.book, p.gameAfter, pred.uci, pred.best?.uci ?? null) : null;
+    fb = withPrediction(fb, predictionFeedback(pred, bk));
   }
   if (state.pending !== p) return;
   if (p.deviation) fb = withPractice(fb, p.deviation, p.deviationRest ?? []);
+  // A move without questions: card 1 while the game goes on, unless it must pause.
+  if (p.unasked && !pausesGame(fb, { deviation: Boolean(p.deviation), gameOver: G.status(p.gameAfter) !== 'playing' })) {
+    const card = passiveCard(fb);
+    endCoaching();
+    state.passive = { card, ply: p.record.ply };
+    board.setShapes(card.shapes);
+    render();
+    return opponentTurn();
+  }
   state.feedback = fb;
   // Two cards: your move, then your prediction (only when you guessed).
   state.cards = splitCards(fb);
@@ -820,35 +910,13 @@ async function showCard(p) {
   if (state.cards[0].autoplay) startLine(state.cards[0].autoplay, { autoplay: true });
 }
 
-/** Record facts and grade once the analysis lands, without showing anything. */
-function logFacts(p) {
-  p.factsP
-    .then((facts) => {
-      p.record.facts = factsSummary(facts);
-      p.record.classification = facts.engine?.classification ?? null;
-    })
-    .catch(() => {});
-}
-
+/** Skip skips both questions, not the feedback: card 1 as for an unasked move. */
 function onSkip() {
   const p = state.pending;
   if (state.stage !== 'tags' || !p) return;
   p.record.skipped = true;
-  if (p.deviation) {
-    // Skip skips the questions, not the practice card.
-    p.questions = { ...p.questions, predict: false };
-    return showCard(p);
-  }
-  logFacts(p);
-  endCoaching();
-  opponentTurn();
-}
-
-/** No question this move (settings / not a critical moment): play on at once. */
-function silentSkip(p) {
-  logFacts(p);
-  endCoaching();
-  opponentTurn();
+  p.unasked = true;
+  showCard(p);
 }
 
 /** The card's last button: Next (to the prediction card) or Continue (the reply). */
@@ -898,12 +966,85 @@ function endCoaching() {
  */
 function saveGame() {
   if (!state.ready || state.stage) return;
+  const over = G.status(state.game) !== 'playing';
+  if (over) archiveGame();
   try {
-    if (G.status(state.game) !== 'playing') localStorage.removeItem(GAME_KEY);
+    if (over) localStorage.removeItem(GAME_KEY);
     else localStorage.setItem(GAME_KEY, JSON.stringify(snapshot(state)));
   } catch {
     /* storage blocked or full: the game just isn't kept */
   }
+}
+
+// ---------- game archive ----------
+
+/** IndexedDB when the browser has it (private modes may not), else memory only. */
+const archive = (() => {
+  try {
+    return globalThis.indexedDB ? idbStore(globalThis.indexedDB) : memoryStore();
+  } catch {
+    return memoryStore();
+  }
+})();
+
+/**
+ * Store the current game in the archive: when it ends, or when a new game abandons it
+ * (a game without a player move isn't kept). Storing it again replaces it (same id),
+ * e.g. after an undo past the end.
+ */
+function archiveGame() {
+  const g = state.game;
+  if (!state.records.length || !g.history.length) return;
+  const key = `${state.meta.id}:${g.history.length}:${G.status(g)}`;
+  if (state.archivedKey === key) return;
+  state.archivedKey = key;
+  const pr = state.practice;
+  const rec = gameRecord({
+    id: state.meta.id,
+    startedAt: state.meta.startedAt,
+    endedAt: new Date().toISOString(),
+    game: g,
+    playerColor: state.playerColor,
+    mode: pr?.follow ? 'follow' : pr ? 'practice' : 'free',
+    target: pr ? pr.line.name : null,
+    skill: state.settings.skill,
+    settings: state.settings,
+    records: state.records,
+    book: state.book,
+  });
+  archive
+    .put(rec)
+    .then(refreshGamesCount)
+    .catch((err) => console.warn('Game archive:', err));
+}
+
+function refreshGamesCount() {
+  return archive
+    .count()
+    .then((n) => {
+      state.gamesCount = n;
+      render();
+    })
+    .catch(() => {});
+}
+
+async function onExportGames() {
+  const games = await archive.all();
+  const blob = new Blob([exportGames(games)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `chess-tutor-games-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+async function onDeleteGames() {
+  const n = state.gamesCount ?? (await archive.count());
+  if (!window.confirm(`Delete all ${n} saved game${n === 1 ? '' : 's'}? This can't be undone.`)) return;
+  await archive.clear();
+  refreshGamesCount();
 }
 
 function loadSavedGame() {
@@ -930,7 +1071,7 @@ const LINE_TITLES = {
  */
 function startLine(kind, { autoplay = false } = {}) {
   const L = currentCard()?.lines?.[kind];
-  if (state.stage !== 'feedback' || !L) return;
+  if (!L) return;
   stopLine();
   const { frames, san } = lineFrames(L.start, L.uci);
   if (frames.length < 2) return;
@@ -986,7 +1127,7 @@ function stopLine() {
 function exitLine() {
   if (!state.line) return;
   stopLine();
-  board.setShapes(currentCard()?.shapes ?? []);
+  board.setShapes(state.stage !== 'feedback' && state.passive?.stale ? [] : (currentCard()?.shapes ?? []));
   render();
 }
 
@@ -1051,6 +1192,8 @@ function takeBack(n) {
   state.thinking = false;
   state.note = '';
   state.panel = null;
+  state.passive = null;
+  stopLine();
   state.game = G.undo(state.game, n);
   // Back on the practice line: practice steering again.
   if (state.practice && practiceStatus(state.practice.line, state.game) !== 'off-path') state.practice.offPath = false;
@@ -1103,10 +1246,17 @@ async function opponentTurn() {
   const last = G.lastMove(state.game);
   const rec = state.records.at(-1);
   const notes = [];
-  if (rec?.prediction) {
-    const { text, ...actual } = matchPrediction(rec.prediction, last, last.color);
+  // The line their reply follows (opening phase); without a prediction the ticker says it.
+  const bk = moveBookStatus(state.book, state.game);
+  if (rec && rec.ply === state.game.history.length - 2) {
+    const { text, ...actual } = matchPrediction(rec.prediction, last, last.color, bk);
     rec.opponentActual = actual;
     if (text) notes.push(text);
+  }
+  // The passive card's arrows were for the position before this reply.
+  if (state.passive) {
+    state.passive.stale = true;
+    if (!state.line) board.setShapes([]);
   }
   // "Your opponent left the book with …h5."
   const left = opponentLeftBook(state.book, state.game, state.game.history.length - 1);
@@ -1122,6 +1272,8 @@ async function opponentTurn() {
  * @param {ReturnType<typeof restore>} [saved]
  */
 async function newGame(saved = null) {
+  // A game left unfinished is archived as abandoned (a resumed game isn't left).
+  if (state.ready && !saved && G.status(state.game) === 'playing') archiveGame();
   state.gameId++;
   const loadId = state.gameId;
   // The book is needed for practice (and for the opponent's first book move).
@@ -1143,6 +1295,9 @@ async function newGame(saved = null) {
   }
   state.playerColor = els.color.value === 'black' ? 'black' : 'white';
   state.game = saved ? saved.game : G.newGame();
+  state.meta = saved?.meta ?? { id: newGameId(), startedAt: new Date().toISOString() };
+  state.archivedKey = '';
+  state.passive = null;
   state.cache = new Map();
   state.panel = null;
   state.records = saved ? saved.records : [];
@@ -1177,6 +1332,7 @@ els.changeOpening.addEventListener('click', openPicker);
 els.undo.addEventListener('click', onUndo);
 els.gear.addEventListener('click', () => {
   state.settingsOpen = !state.settingsOpen;
+  if (state.settingsOpen) refreshGamesCount();
   render();
 });
 els.followStop.addEventListener('click', stopFollow);
@@ -1195,27 +1351,33 @@ document.addEventListener(
   },
   { capture: true },
 );
-// The strip opens the full move list (not while a line plays: it is the caption then).
+// The strip opens the sheet: the opening (continues as / can transpose to) and the
+// move list (not while a line plays: the strip is its caption then).
 els.strip.addEventListener('click', () => {
   if (state.line) return;
-  state.movesOpen = true;
+  state.sheetOpen = true;
   render();
 });
-for (const [el, key] of [[els.settings, 'settingsOpen'], [els.movesOverlay, 'movesOpen']]) {
+els.exportGames.addEventListener('click', () => onExportGames().catch((err) => console.warn(err)));
+els.deleteGames.addEventListener('click', () => onDeleteGames().catch((err) => console.warn(err)));
+for (const [el, key] of [[els.settings, 'settingsOpen'], [els.sheet, 'sheetOpen']]) {
   el.querySelector('[data-close]').addEventListener('click', () => {
     state[key] = false;
     render();
   });
 }
-// The panel is paged from its measured height: page again when it changes.
+// The panel is paged from its measured height: page again when it changes. On iOS the
+// visible viewport changes (toolbars) without a window resize, so track that too.
 let resizeTimer = null;
-window.addEventListener('resize', () => {
+const relayout = () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     board.redraw();
     render();
   }, 100);
-});
+};
+window.addEventListener('resize', relayout);
+trackViewport(relayout);
 
 // Dev-only handle for headless checks (not in production builds).
 if (import.meta.env.DEV) {
@@ -1223,6 +1385,8 @@ if (import.meta.env.DEV) {
     state, G, render, board, bookTiming, newGame,
     onBoardMove, onTag, onSkip, onContinue, onNotSure, onTryAgain, onPlayOn, onPickOpening, openPicker, startLine,
     onFollowPick, onFollowNone, onCardFollow, stopFollow, exitLine, nextPage: () => cardNextPage(els.panel),
+    onSheetFollow, archive, ticker,
+    openSheet: () => ((state.sheetOpen = true), render()),
   };
 }
 

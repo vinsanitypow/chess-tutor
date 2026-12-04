@@ -38,10 +38,22 @@
   --strip-h: 28px;
   --card-head-h: 34px;
   --card-foot-h: 48px;
-  /* The panel never gets less than this; the board shrinks first on short screens. */
+  /* The panel never gets less than this (the tag picker at the smallest size); the
+     board shrinks first on short screens. */
   --panel-min: 216px;
   --app-max: 600px;
-  --board: min(100vw, var(--app-max), calc(100dvh - var(--topbar-h) - var(--strip-h) - var(--panel-min)));
+  /* Notch / status bar and home indicator (viewport-fit=cover), in the browser and as a
+     home-screen app. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* The VISIBLE height: set from visualViewport by ui/viewport.js; 100dvh until then.
+     Never 100vh: on iOS that is the largest viewport (toolbars hidden). */
+  --app-h-css: 100dvh;
+  --board: min(
+    100vw,
+    var(--app-max),
+    calc(var(--app-h, var(--app-h-css)) - var(--safe-top) - var(--topbar-h) - var(--strip-h) - var(--panel-min) - var(--safe-bottom))
+  );
 
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: var(--font);
@@ -50,18 +62,25 @@
   background: var(--bg);
   -webkit-text-size-adjust: 100%;
 }
+/* Very old browsers without dvh: the JS value (--app-h) is set before the first paint. */
 @supports not (height: 100dvh) {
-  :root { --board: min(100vw, var(--app-max), calc(100vh - var(--topbar-h) - var(--strip-h) - var(--panel-min))); }
+  :root { --app-h-css: 100%; }
 }
 * { box-sizing: border-box; }
+/* The page never scrolls: the app is fixed to the visible viewport; only overlays
+   (settings, searches, the opening sheet) scroll inside. */
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+body { position: fixed; inset: 0; }
 button { font: inherit; color: inherit; touch-action: manipulation; }
 [hidden] { display: none !important; }
 
 /* ---------- the app column: top bar, board, strip, panel ---------- */
 .app {
-  height: 100vh;
-  height: 100dvh;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-h, var(--app-h-css));
   max-width: var(--app-max);
   margin: 0 auto;
   display: flex;
@@ -71,11 +90,13 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 
 .topbar {
   flex: none;
-  height: var(--topbar-h);
+  height: calc(var(--topbar-h) + var(--safe-top));
+  padding-top: var(--safe-top);
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 4px 0 var(--pad);
+  padding-right: 4px;
+  padding-left: var(--pad);
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -110,7 +131,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .name-full {
   position: absolute;
   z-index: 20;
-  top: var(--topbar-h);
+  top: calc(var(--topbar-h) + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
   width: min(100vw, var(--app-max));
@@ -121,7 +142,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25);
 }
 
-.board-wrap { flex: none; display: flex; justify-content: center; overflow-x: clip; }
+.board-wrap { flex: none; display: flex; justify-content: center; overflow: clip; }
 .board { width: var(--board); height: var(--board); }
 .board.cg-wrap { width: var(--board); height: var(--board); }
 
@@ -142,13 +163,17 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .strip b { color: var(--text); }
 .strip .cur { color: var(--text); background: var(--highlight); border-radius: 3px; padding: 0 3px; font-weight: 700; }
 .strip.line { color: var(--text); }
+/* The opening ticker: the line truncates, the ⇄ count stays visible. */
+.strip.ticker { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.strip .tk-main { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.strip .tk-x { flex: none; color: var(--book); font-weight: 700; }
 
 .panel {
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
   background: var(--surface);
-  padding: 8px var(--pad);
+  padding: 8px var(--pad) calc(8px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
 }
@@ -289,6 +314,8 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .g-not-true b { color: var(--blunder); }
 .m-missed b { color: var(--blunder); }
 .item.said p { color: var(--muted); font-size: 0.94em; }
+.item-effects p { color: var(--text); }
+.card-foot .foot-status { color: var(--muted); font-size: var(--font-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .show-line {
   height: 34px;
   padding: 0 12px;
@@ -318,7 +345,11 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .overlay {
   position: fixed;
   z-index: 30;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-h, var(--app-h-css));
+  overscroll-behavior: contain;
   max-width: var(--app-max);
   margin: 0 auto;
   background: var(--surface);
@@ -331,13 +362,13 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: var(--topbar-h);
-  padding: 4px 4px 4px var(--pad);
+  min-height: calc(var(--topbar-h) + var(--safe-top));
+  padding: calc(4px + var(--safe-top)) 4px 4px var(--pad);
   background: var(--accent);
   color: var(--on-accent);
 }
 .overlay-head button { min-height: 36px; padding: 0 14px; border: 0; border-radius: var(--radius); background: rgba(255, 255, 255, 0.15); color: inherit; font-weight: 600; }
-.overlay-body { flex: 1 1 auto; overflow-y: auto; padding: var(--pad); display: flex; flex-direction: column; gap: 12px; }
+.overlay-body { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: var(--pad) var(--pad) calc(var(--pad) + var(--safe-bottom)); display: flex; flex-direction: column; gap: 12px; }
 
 .game-controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
 .game-controls button, .game-controls select { min-height: var(--tap); padding: 0 14px; font: inherit; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
@@ -349,6 +380,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .settings .row { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .settings input[type='checkbox'], .settings input[type='radio'] { width: 20px; height: 20px; flex: none; }
 .settings .skill { display: flex; flex-direction: column; gap: 4px; }
+.settings .note { margin: 2px 0 4px; font-size: var(--font-small); }
 .settings input[type='range'] { width: 100%; min-height: 32px; }
 
 .analysis { border: 1px solid var(--rule); border-radius: var(--radius); padding: 8px 10px; }
@@ -361,19 +393,29 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .warn { color: var(--inaccuracy); }
 .bad { color: var(--blunder); font-weight: 700; }
 
+.sheet-h { margin: 0 0 6px; font-size: 1em; color: var(--accent); }
+.sheet-opening { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.sheet-tk { margin: 0; font-weight: 600; }
+.sheet-hint { margin: 0; font-size: var(--font-small); }
+.games { border: 1px solid var(--rule); border-radius: var(--radius); margin: 0; padding: 6px 10px 10px; }
+.games legend { font-weight: 600; padding: 0 4px; }
+.games p { margin: 4px 0 8px; }
+.games-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.games-btns button { min-height: var(--tap); padding: 0 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
+.games-btns #delete-games { color: var(--blunder); }
 .moves { margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
 .moves li { display: grid; grid-template-columns: 3em 1fr 1fr; padding: 3px 0; border-bottom: 1px solid var(--rule); }
 .moves .num { color: var(--muted); }
 .moves .mv.last { font-weight: 700; }
 
-.picker .picker-head { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: var(--topbar-h); padding: 4px 4px 4px var(--pad); background: var(--accent); color: var(--on-accent); }
+.picker .picker-head { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: calc(var(--topbar-h) + var(--safe-top)); padding: calc(4px + var(--safe-top)) 4px 4px var(--pad); background: var(--accent); color: var(--on-accent); }
 .picker .picker-head button { min-height: 36px; padding: 0 14px; border: 0; border-radius: var(--radius); background: rgba(255, 255, 255, 0.15); color: inherit; font-weight: 600; }
 .picker .picker-color { flex: none; display: flex; gap: 16px; padding: 4px var(--pad) 0; }
 .picker .picker-color label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .picker .picker-color input { width: 20px; height: 20px; }
 /* 16px keeps iOS from zooming into the field. */
 .picker input[type='search'] { flex: none; font-size: 16px; margin: 6px var(--pad); min-height: var(--tap); padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
-.picker .results { flex: 1 1 auto; overflow-y: auto; padding: 0 var(--pad) var(--pad); border-top: 1px solid var(--rule); }
+.picker .results { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--pad) calc(var(--pad) + var(--safe-bottom)); border-top: 1px solid var(--rule); }
 .picker .family { font-weight: 700; margin: 10px 0 4px; color: var(--accent); }
 .picker .result {
   display: block; width: 100%; text-align: left; min-height: var(--tap); padding: 6px 8px;
@@ -389,7 +431,8 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
   top: 0;
   left: 0;
   right: 0;
-  min-height: var(--topbar-h);
+  min-height: calc(var(--topbar-h) + var(--safe-top));
+  padding-top: var(--safe-top);
   border: 0;
   background: var(--good);
   color: #fff;

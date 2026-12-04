@@ -28,9 +28,15 @@
       <section id="panel" class="panel" aria-live="polite"></section>
     </div>
 
-    <div id="moves-overlay" class="overlay" role="dialog" aria-label="Moves" hidden>
-      <div class="overlay-head"><strong>Moves</strong><button type="button" data-close>Close</button></div>
-      <div class="overlay-body"><ol id="moves" class="moves"></ol></div>
+    <div id="sheet" class="overlay" role="dialog" aria-label="Opening and moves" hidden>
+      <div class="overlay-head"><strong>Opening and moves</strong><button type="button" data-close>Close</button></div>
+      <div class="overlay-body">
+        <section id="sheet-opening" class="sheet-opening" hidden></section>
+        <section>
+          <h3 class="sheet-h">Moves</h3>
+          <ol id="moves" class="moves"></ol>
+        </section>
+      </div>
     </div>
 
     <div id="settings" class="overlay" role="dialog" aria-label="Settings" hidden>
@@ -48,6 +54,14 @@
           <button id="change-opening" type="button" hidden>Change opening</button>
         </div>
         <div id="settings-form" class="settings"></div>
+        <fieldset class="games">
+          <legend>Your games</legend>
+          <p id="games-count" class="muted"></p>
+          <div class="games-btns">
+            <button id="export-games" type="button">Export games (JSON)</button>
+            <button id="delete-games" type="button">Delete all games</button>
+          </div>
+        </fieldset>
         <details id="analysis" class="analysis" hidden>
           <summary>Debug: engine analysis</summary>
           <div id="analysis-panel"></div>

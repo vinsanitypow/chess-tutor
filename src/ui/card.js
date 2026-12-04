@@ -25,7 +25,7 @@ export function renderCard(el, v, h) {
   }
   const head = v.line ? v.line.title : v.card.sub;
   if (el._sub.textContent !== head) el._sub.textContent = head;
-  const footKey = JSON.stringify([el._page, el._pages.length, v.line, v.card.last]);
+  const footKey = JSON.stringify([el._page, el._pages.length, v.line, v.card.last, v.status]);
   if (el._footKey !== footKey) {
     el._footKey = footKey;
     drawFoot(el);
@@ -148,6 +148,12 @@ function drawFoot(el) {
   const deviation = v.card.last === 'deviation';
   const dots = n > 1 ? `<span class="dots" aria-label="Page ${p + 1} of ${n}">${Array.from({ length: n }, (_, i) => `<i class="${i === p ? 'on' : ''}"></i>`).join('')}</span>` : '';
   const prev = n > 1 ? `<button type="button" class="nav" data-act="prev" aria-label="Previous page" ${p === 0 ? 'disabled' : ''}>‹</button>` : '';
+  if (v.card.last === 'passive') {
+    // Shown while the game goes on: no Continue; the player's next move replaces it.
+    const next = n > 1 ? `<button type="button" class="nav" data-act="next" aria-label="Next page" ${last ? 'disabled' : ''}>›</button>` : '';
+    el._foot.innerHTML = `<span class="foot-status">${esc(v.status ?? '')}</span><span class="spacer"></span>${prev}${dots}${next}`;
+    return;
+  }
   let end;
   if (!last) end = '<button type="button" class="nav" data-act="next" aria-label="Next page">›</button>';
   else if (deviation) end = '<button type="button" class="btn" data-act="play-on">Play on</button>';

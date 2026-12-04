@@ -111,7 +111,8 @@ function effectPhrase(x) {
     case 'stops-break':
       return `makes ${sanLabel(x.san, x.color)} harder`;
     case 'guards':
-      return `covers ${x.square}, so their ${x.piece.role} can’t ${x.piece.role === 'knight' ? 'jump' : 'go'} there to hit ${x.target.square}`;
+      // SEE says the jump loses the piece, not that it is illegal: "can't safely".
+      return `covers ${x.square}, so their ${x.piece.role} can’t safely ${x.piece.role === 'knight' ? 'jump' : 'go'} there to hit ${x.target.square}`;
     case 'attacks':
       return x.real ? `attacks the ${x.role} on ${x.square}` : `puts pressure on the ${x.role} on ${x.square}`;
     case 'center':
@@ -274,6 +275,18 @@ const TAG_TEXT = {
       : `that’s book, but it leaves the ${x.target} line.`,
   'no-book': () => 'the opening phase is over, so there is no book line to follow.',
 };
+
+/**
+ * What the move does, for a move without a tag (the question wasn't asked, or was
+ * skipped): the same effects a tag line reports, as plain text with no grade.
+ * "From f3 the knight covers e5 and d4." Null when the move has no effect to report.
+ */
+function effectsText(facts) {
+  const fx = facts.effects;
+  const top = topEffects(fx);
+  if (!top.length) return null;
+  return `From ${fx.square} the ${fx.role} ${joinEffects(top)}.${breakDetail(top)}`;
+}
 
 function tagLine(grade, facts) {
   const label = TAG_LABELS[grade.tag];
@@ -491,7 +504,7 @@ export function whyChain(facts) {
  * @param {import('./grade.js').TagGrade[]} grades
  * @param {ReturnType<typeof import('./grade.js').missed>} missedItems
  */
-export function buildFeedback(facts, grades, missedItems) {
+export function buildFeedback(facts, grades, missedItems, { effects = false } = {}) {
   const e = facts.engine;
   const mover = facts.move.color;
   const decided = Boolean(e?.decided);
@@ -503,17 +516,18 @@ export function buildFeedback(facts, grades, missedItems) {
   const severity = e && !decided && !book ? SEVERITY[e.classification] : 0;
   const sb = shapeBuilder();
 
+  // The opening section names the line ("Fits the …"), so the headline stays short.
   const headline = book
     ? {
         classification: 'book',
         book: true,
-        label: o.name ? `Book move · ${o.name}` : 'Book move',
+        label: 'Book move',
         evalBefore: e ? scoreText(e.evalBefore.score) : '—',
         evalAfter: e ? scoreText(e.evalAfter.score) : '—',
         winBefore: e?.evalBefore.winPct ?? null,
         winAfter: e?.evalAfter.winPct ?? null,
         loss: e?.loss ?? null,
-        text: o.name ? `Book move · ${o.name}` : 'Book move',
+        text: 'Book move',
       }
     : e && decided
     ? {
@@ -569,9 +583,10 @@ export function buildFeedback(facts, grades, missedItems) {
   // Items the Why line already says are not repeated; mistake and blunder cards stay
   // on the problem (no "Also:" lines).
   // An attack the tag line already reports (its effects) isn't repeated as "Also".
+  // (Likewise the effects line of a move without a tag.)
+  const saysAlready = [...tagLines.filter((l) => !l.muted).map((l) => l.body), ...(effects && !grades.length ? [effectsText(facts) ?? ''] : [])];
   const tagSays = (m) =>
-    (m.kind === 'attack' || m.kind === 'fork') &&
-    m.targets.every((t) => tagLines.some((l) => !l.muted && l.body.includes(`${t.role} on ${t.square}`)));
+    (m.kind === 'attack' || m.kind === 'fork') && m.targets.every((t) => saysAlready.some((b) => b.includes(`${t.role} on ${t.square}`)));
   const shown = missedItems.filter(
     (m) =>
       !tagSays(m) &&
@@ -595,6 +610,11 @@ export function buildFeedback(facts, grades, missedItems) {
     }
     return { kind: m.kind, prefix, body, text: `${prefix}: ${body}` };
   });
+
+  // No tag given: what the move does, without a grade (muted on mistake cards, like
+  // the tag result there).
+  const fx = effects && !grades.length ? effectsText(facts) : null;
+  const effectsLine = fx ? { text: fx, muted: severity >= 2 } : null;
 
   let better = null;
   if (e && severity >= 1 && facts.best) {
@@ -635,8 +655,9 @@ export function buildFeedback(facts, grades, missedItems) {
   const autoplay = severity >= 2 || why?.autoplay ? (lines.refutation ? 'refutation' : lines.better ? 'better' : null) : null;
 
   return {
-    headline, why, whyFirst, tagLines, missedLines, better, refutation, faster,
-    opening: opening && opening.texts.length ? { texts: opening.texts, book: opening.book, choices: opening.choices, leads: opening.leads } : null,
+    headline, why, whyFirst, tagLines, effectsLine, missedLines, better, refutation, faster,
+    severity,
+    opening: opening && opening.texts.length ? { texts: opening.texts, book: opening.book, leads: opening.leads } : null,
     practice: null,
     prediction: null, lines, autoplay, shapes: sb.shapes,
   };
@@ -645,8 +666,11 @@ export function buildFeedback(facts, grades, missedItems) {
 // ---------- opening phase ----------
 
 /**
- * The card's opening lines: where a book move leads, the named-line note for a dubious
- * book move, leaving the book (with the book moves to show), the end-of-phase summary.
+ * The card's opening lines (2–3 short ones; the full lists live in the ticker sheet):
+ * how the move fits (the line followed or the current opening; leaving a followed line;
+ * out of book, with the book moves to show; a named line Stockfish rates poorly), the
+ * other families it can still transpose to, the lines it continues as, and the
+ * end-of-phase summary. Names on the transpose / continue lines can be followed.
  * @param {NonNullable<ReturnType<typeof import('./phase.js').openingFacts>>} o
  * @param {boolean} dubious  in book, but the win% loss is a mistake or worse
  */
@@ -654,25 +678,27 @@ function openingSection(o, dubious) {
   const texts = [];
   const book = [];
   const lines = {};
-  const choices = [];
-  let leads = null;
+  /** @type {{ index: number, prefix: string, choices: { label: string, name: string, index: number }[] }[]} */
+  const leads = [];
+  const named = (prefix, list) => {
+    if (!list?.length) return;
+    texts.push(`${prefix} ${list.map((c) => c.label).join(', ')}.`);
+    leads.push({ index: texts.length - 1, prefix, choices: list });
+  };
   if (o.phase && o.inBook) {
+    const f = o.following;
     if (dubious) {
       texts.push(o.name ? `This is a named line (${o.name}), but Stockfish rates it poorly.` : 'This is a book line, but Stockfish rates it poorly.');
-    } else if (o.leadsTo.length >= 2) {
-      texts.push(`${sanLabel(o.san, o.color)} keeps these open: ${o.leadsTo.join(', ')}.`);
-      leads = { index: texts.length - 1, prefix: `${sanLabel(o.san, o.color)} keeps these open:` };
-      // Each name can be chosen as the line to follow (the card makes them tappable).
-      choices.push(...(o.choices ?? []).slice(0, o.leadsTo.length));
+    } else {
+      if (f && !f.on) texts.push(o.short && o.short !== f.short ? `Book, but leaves the ${f.short} for the ${o.short}.` : `Book, but leaves the ${f.short} line.`);
+      else if (f) texts.push(`Fits the ${f.name}.`);
+      else texts.push(o.current ? `Fits the ${o.current}.` : 'In book.');
+      named('Can still transpose to:', o.transposes);
+      named('Continues as:', o.continues);
     }
   }
   if (o.phase && !o.inBook) {
-    const where = o.lastNamed ? `You’ve left the known lines here (last named: ${o.lastNamed}).` : 'You’ve left the known lines here.';
-    texts.push(
-      o.bookMoves.length
-        ? `${where} The book continued with ${orList(bookSans(o.bookMoves, o.color))}.`
-        : `${where} The book has no further moves.`,
-    );
+    texts.push(o.bookMoves.length ? `Out of book: the book continued with ${orList(bookSans(o.bookMoves, o.color))}.` : 'Out of book: the known lines end here.');
     o.bookMoves.forEach((m, i) => {
       const kind = `book${i}`;
       book.push({ kind, label: sanLabel(m.san, o.color) });
@@ -680,7 +706,7 @@ function openingSection(o, dubious) {
     });
   }
   if (o.summary) texts.push(summaryText(o.summary));
-  return { texts, book, lines, choices, leads };
+  return { texts, book, lines, leads };
 }
 
 /** "Opening: you followed the Najdorf for 8 moves and left it at move 9 with …h6 (book: …e6, …e5)." */
@@ -719,6 +745,7 @@ export function feedbackTexts(fb) {
     fb.headline.text,
     ...(fb.why ? fb.why.lines : []),
     ...fb.tagLines.map((l) => l.text),
+    ...(fb.effectsLine ? [fb.effectsLine.text] : []),
     ...fb.missedLines.map((l) => l.text),
     ...(fb.better ? [fb.better.text] : []),
     ...(fb.refutation ? [fb.refutation.text] : []),
@@ -760,10 +787,36 @@ function mistakeText(pred) {
 }
 
 /**
+ * The book status of the moves the prediction card names (opening phase only). Book
+ * status never changes the grade; it only says which moves are known lines.
+ * "…Bc5 is book (Italian Game: Giuoco Piano)." / "…Bc5 is out of book." /
+ * "Best was …Nf6 (book: Two Knights Defense)." / "Both are book: the Giuoco Piano and
+ * the Two Knights Defense."
+ * @param {ReturnType<typeof import('./predict.js').gradePrediction>} pred
+ * @param {ReturnType<typeof import('./phase.js').predictionBook>} bk
+ */
+function predictionBookTexts(pred, bk) {
+  const g = bk?.guess;
+  if (!g) return [];
+  const opp = (san) => sanLabel(san, pred.color);
+  const status = (x) => (x.inBook ? `${opp(x.san)} is book${x.name ? ` (${x.name})` : ''}.` : `${opp(x.san)} is out of book.`);
+  if (pred.grade === 'best' || pred.grade === 'ungraded') return [status(g)];
+  const b = bk.best;
+  if (!b) return [status(g)];
+  if (g.inBook && b.inBook && g.short && b.short) {
+    return [g.short === b.short ? `Both are book (the ${g.short}).` : `Both are book: the ${g.short} and the ${b.short}.`];
+  }
+  const best = b.inBook ? `Best was ${opp(b.san)} (book${b.name ? `: ${b.name}` : ''}).` : `Best was ${opp(b.san)} (out of book).`;
+  return [status(g), best];
+}
+
+/**
  * Feedback lines and shapes for a graded prediction (core/predict.js).
  * @param {ReturnType<typeof import('./predict.js').gradePrediction>} pred
+ * @param {ReturnType<typeof import('./phase.js').predictionBook>} [book]  book status of
+ *   the guess and the best reply (opening phase), or null
  */
-export function predictionFeedback(pred) {
+export function predictionFeedback(pred, book = null) {
   const sb = shapeBuilder();
   const lines = [];
   const b = pred.best;
@@ -786,6 +839,7 @@ export function predictionFeedback(pred) {
     default:
       lines.push('Not sure (skipped).');
   }
+  lines.push(...predictionBookTexts(pred, book));
   if (pred.grade === 'top3' || pred.grade === 'other') {
     sb.arrow(b.uci, 'paleBlue');
     const why = pred.reason ? replyReasonText(pred.reason, pred.color) : null;

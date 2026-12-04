@@ -130,18 +130,23 @@ export function gradePrediction(predictedUci, afterAnalysis, posAfter, predicted
 }
 
 /**
- * Whether the opponent's real move matched the guess, for the move-list line.
+ * Whether the opponent's real move matched the guess, for the move-list line, with
+ * the line their reply follows in the opening phase ("(book: Two Knights Defense)").
  * @param {{ uci: string | null, san: string | null } | null} prediction
  * @param {{ uci: string, san: string }} actual
  * @param {'white' | 'black'} color  the opponent's colour
+ * @param {{ inBook: boolean, name: string | null } | null} [book]  the reply's book
+ *   status (core/phase.js moveBookStatus), or null outside the opening phase
  */
-export function matchPrediction(prediction, actual, color) {
+export function matchPrediction(prediction, actual, color, book = null) {
   const matchedPrediction = Boolean(prediction?.uci) && prediction.uci === actual.uci;
+  const note = book ? (book.inBook ? (book.name ? ` (book: ${book.name})` : ' (book)') : ' (out of book)') : '';
   let text = null;
   if (prediction?.uci) {
-    text = matchedPrediction
-      ? `You predicted ${sanLabel(prediction.san, color)}, and they played ${sanLabel(actual.san, color)} ✓`
-      : `You predicted ${sanLabel(prediction.san, color)}, and they played ${sanLabel(actual.san, color)}.`;
+    const head = `You predicted ${sanLabel(prediction.san, color)}, and they played ${sanLabel(actual.san, color)}${note}`;
+    text = matchedPrediction ? `${head} ✓` : `${head}.`;
   }
-  return { uci: actual.uci, san: actual.san, matchedPrediction, text };
+  const out = { uci: actual.uci, san: actual.san, matchedPrediction, text };
+  // The line the reply follows, kept in the record (opening phase only).
+  return book ? { ...out, book: book.inBook ? book.name : null } : out;
 }

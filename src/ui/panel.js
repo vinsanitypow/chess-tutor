@@ -14,7 +14,8 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
  *   | { mode: 'linepick', choices: { label: string, name: string, index: number }[], search: boolean }
  *   | { mode: 'predict', opponent: 'white' | 'black', guess: { san: string, color: 'white' | 'black' } | null, critical: boolean }
  *   | { mode: 'card', card: import('../core/cards.js').Card, index: number, count: number,
- *       line: null | { title: string, index: number, length: number, playing: boolean }, chosen: string | null }} PanelView
+ *       line: null | { title: string, index: number, length: number, playing: boolean }, chosen: string | null,
+ *       status?: string }} PanelView   (`status`: whose move it is, on a passive card)
  */
 
 /**
@@ -89,6 +90,10 @@ const VIEWS = {
         ${v.search ? '<button type="button" class="chip ghost" data-act="search">Search…</button>' : ''}
         <button type="button" class="chip plain" data-act="none">No specific line</button>
       </div>`;
+    // On a small phone the least popular choices go first (Search… still finds them),
+    // so the panel never needs to scroll.
+    const chips = [...el.querySelectorAll('[data-follow]')];
+    while (chips.length > 1 && el.scrollHeight > el.clientHeight) chips.pop().remove();
     el.querySelectorAll('[data-follow]').forEach((b) => b.addEventListener('click', () => h.onFollowPick(Number(b.dataset.follow))));
     el.querySelector('[data-act="search"]')?.addEventListener('click', h.onFollowSearch);
     el.querySelector('[data-act="none"]').addEventListener('click', h.onFollowNone);

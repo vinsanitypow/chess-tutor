@@ -4,7 +4,7 @@
 
 /**
  * @typedef {{
- *   kind: string,          // why | refutation | better | faster | opening | practice | tag | missed | prediction
+ *   kind: string,          // why | refutation | better | faster | opening | practice | tag | effects | missed | prediction
  *   texts: string[],
  *   cls?: string,          // look hint: grade of a tag line, prefix of a missed line …
  *   label?: string,        // a tag line's "Develop ✓"
@@ -17,11 +17,17 @@
  *   title: string, sub: string, accent: string, mark?: string,
  *   items: CardItem[], shapes: object[], lines: Record<string, any>,
  *   autoplay: string | null,
- *   last: 'next' | 'continue' | 'deviation',   // what the last page's buttons do
+ *   last: 'next' | 'continue' | 'deviation' | 'passive',   // what the last page's buttons do
  * }} Card
+ *   'passive': feedback on a move without questions, shown while the game goes on (no
+ *   Continue: the next move replaces it).
  */
 
-/** The move card's items, in reading order: bad moves lead with Why. */
+/**
+ * The move card's items, in reading order. The opening context comes first, except
+ * that bad moves (inaccuracy or worse) lead with Why: if the move is bad, the card
+ * says why before anything else. A practice deviation is on top either way.
+ */
 export function moveItems(fb) {
   const items = [];
   const practice = fb.practice ? [{ kind: 'practice', texts: [fb.practice.text], line: fb.lines?.path ? 'path' : undefined }] : [];
@@ -32,7 +38,8 @@ export function moveItems(fb) {
   const opening = fb.opening
     ? fb.opening.texts.map((t, i) => {
         const it = { kind: 'opening', texts: [t] };
-        if (fb.opening.leads?.index === i && fb.opening.choices?.length) it.leads = { prefix: fb.opening.leads.prefix, choices: fb.opening.choices };
+        const lead = (fb.opening.leads ?? []).find((l) => l.index === i && l.choices.length);
+        if (lead) it.leads = { prefix: lead.prefix, choices: lead.choices };
         // The book moves go with the "left the book" sentence (the first text then).
         if (i === 0 && fb.opening.book.length) it.book = fb.opening.book;
         return it;
@@ -41,10 +48,12 @@ export function moveItems(fb) {
   const tags = fb.tagLines.map((l) =>
     l.muted ? { kind: 'tag', cls: 'said', texts: [l.text] } : { kind: 'tag', cls: `g-${l.grade}`, label: l.label, texts: [l.body] },
   );
+  // No tag given: what the move does, plain (no grade icon).
+  const effects = fb.effectsLine ? [{ kind: 'effects', cls: fb.effectsLine.muted ? 'said' : undefined, texts: [fb.effectsLine.text] }] : [];
   const missed = fb.missedLines.map((l) => ({ kind: 'missed', cls: `m-${l.prefix.toLowerCase()}`, label: l.prefix, texts: [l.body] }));
   const order = fb.whyFirst
-    ? [practice, why, refutation, better, faster, opening, tags, missed]
-    : [practice, opening, tags, missed, better, refutation, faster];
+    ? [practice, why, opening, refutation, better, faster, tags, effects, missed]
+    : [practice, opening, tags, effects, missed, better, refutation, faster];
   for (const part of order) items.push(...part);
   return items;
 }
@@ -91,6 +100,29 @@ export function splitCards(fb) {
     last: 'continue',
   };
   return [move, prediction];
+}
+
+/**
+ * Whether feedback on a move without questions stops the game: mistakes and blunders
+ * wait for Continue (with the Why and the autoplayed line), as do a practice deviation
+ * (Try again / Play on) and a finished game. Anything else is shown while the opponent
+ * replies, until the player's next move.
+ * @param {ReturnType<typeof import('./feedback.js').buildFeedback>} fb
+ * @param {{ deviation?: boolean, gameOver?: boolean }} [o]
+ */
+export function pausesGame(fb, { deviation = false, gameOver = false } = {}) {
+  return deviation || gameOver || Boolean(fb.practice) || fb.severity >= 2;
+}
+
+/**
+ * The card for a move without questions that doesn't pause the game: card 1 only,
+ * with no Continue / Try again (the player's next move replaces it).
+ * @param {ReturnType<typeof import('./feedback.js').buildFeedback>} fb
+ * @returns {Card}
+ */
+export function passiveCard(fb) {
+  const [move] = splitCards({ ...fb, prediction: null });
+  return { ...move, last: 'passive', autoplay: null };
 }
 
 /** Every text on a set of cards (tests). */

@@ -43,6 +43,7 @@ function build(el, onChange) {
       <legend>When to ask</legend>
       <label class="row"><input type="radio" name="when" value="every"> Every move</label>
       <label class="row"><input type="radio" name="when" value="critical"> Critical moments only</label>
+      <p class="muted note">Every move gets feedback either way; this only decides when the questions come.</p>
     </fieldset>
     <label class="skill">
       Opponent skill <strong data-f="skillValue"></strong>
