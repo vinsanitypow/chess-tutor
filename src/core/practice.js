@@ -9,7 +9,7 @@
 import { pickBookMove, bookKey, shortName } from './openings.js';
 import { stillInBook } from './phase.js';
 import { sanLabel } from './notation.js';
-import { mv } from './tokens.js';
+import { mv, fenAfterMove } from './tokens.js';
 import { uciToSan, START_FEN } from './game.js';
 import { lineFrames } from './line.js';
 
@@ -152,11 +152,18 @@ const NEEDS_MAX = 3;
  * @param {GameLike} game
  * @param {number} index
  * @param {'white' | 'black'} you
+ * @param {string | null} [first]  a book move to go through first (an option on the Guide
+ *   panel previews the line from that move, not from whichever move reaches it soonest)
  */
-export function previewLine(book, game, index, you) {
+export function previewLine(book, game, index, you, first = null) {
   if (!fromStart(game)) return null;
   const start = fenOf(game);
-  const route = book.routeTo(start, index);
+  let route = book.routeTo(start, index);
+  if (first) {
+    const next = fenAfterMove(start, first);
+    const rest = next ? book.routeTo(next, index) : null;
+    route = rest ? [first, ...rest] : route;
+  }
   if (!route) return null;
   const l = book.line(index);
   const all = lineFrames(start, route, route.length);

@@ -28,3 +28,6 @@ public/stockfish/
 
 # Opening tree (built from data/openings/ by `npm run build-openings`)
 public/openings.json
+
+# Opening guides (built from data/guides/ by `npm run build-guides`)
+public/guides.json

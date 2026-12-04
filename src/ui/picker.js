@@ -11,7 +11,9 @@ const PER_FAMILY = 8;
 /**
  * @param {HTMLElement} el
  * @param {{ open: boolean, book: import('../core/openings.js').Book | null,
- *           current: { name: string, color: 'white' | 'black' } | null }} s
+ *           current: { name: string, color: 'white' | 'black' } | null,
+ *           guides?: import('../core/guides.js').Guides | null }} s
+ *   `guides`: openings with an authored guide get a "Guide" badge
  * @param {{ onPick: (name: string, color: 'white' | 'black') => void, onClose: () => void }} h
  */
 export function renderPicker(el, s, h) {
@@ -19,6 +21,11 @@ export function renderPicker(el, s, h) {
   if (!s.open) return;
   if (!el._built) build(el, h);
   el._book = s.book;
+  if (el._guides !== (s.guides ?? null) && el._shown) {
+    el._guides = s.guides ?? null;
+    results(el, h); // the guides arrived after the list was drawn
+  }
+  el._guides = s.guides ?? null;
   if (!el._shown) {
     // Opening the picker: start from the current choice.
     el._shown = true;
@@ -81,7 +88,7 @@ function results(el, h) {
     return (
       `<div class="family">${esc(f.family)} <span class="muted">(${f.lines.length})</span></div>` +
       shown
-        .map((l) => `<button type="button" class="result" data-name="${esc(l.name)}"><span class="eco">${esc(l.eco)}</span>${esc(l.name)}</button>`)
+        .map((l) => `<button type="button" class="result" data-name="${esc(l.name)}"><span class="eco">${esc(l.eco)}</span>${esc(l.name)}${el._guides?.forName(l.name) ? ' <span class="badge-guide">Guide</span>' : ''}</button>`)
         .join('') +
       (rest > 0 ? `<p class="muted more-in">${rest} more. Type more to narrow it down.</p>` : '')
     );

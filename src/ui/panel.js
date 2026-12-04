@@ -18,7 +18,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
  *       line: null | { title: string, index: number, length: number, playing: boolean }, chosen: string | null,
  *       status?: string, activeTok?: any }
  *   | { mode: 'preview', name: string, short: string, segs: import('../core/tokens.js').Seg[] | null, more: boolean,
- *       playing: boolean, atEnd: boolean, activeTok?: any }} PanelView
+ *       playing: boolean, atStart: boolean, atEnd: boolean, activeTok?: any }} PanelView
  *   (`status`: whose move it is, on a passive card; `activeTok`: the tapped token)
  */
 
@@ -103,17 +103,24 @@ const VIEWS = {
     el.querySelector('[data-act="none"]').addEventListener('click', h.onFollowNone);
   },
 
-  /** A named line playing on the board before the player decides to follow it. */
+  /**
+   * A named line on the board before the player decides to follow it. It starts at its
+   * first move (an arrow on the position) and doesn't play on its own: ‹ › step, ⏵ plays.
+   */
   preview(el, v, h) {
     const toks = [];
     el.innerHTML = `
       <p class="q">Preview: <strong title="${esc(v.name)}">${esc(v.short)}</strong></p>
       ${v.segs ? `<p class="p-note pv-coop">${segsHtml(v.segs, toks)}</p>` : ''}
       ${v.more ? '<p class="p-note muted">The line shows its first 12 moves …and continues.</p>' : ''}
-      <div class="btn-row">
+      <div class="btn-row pv-row">
         <button type="button" class="btn" data-act="back">Back</button>
-        <button type="button" class="btn" data-act="replay">${v.playing ? 'Playing…' : 'Replay'}</button>
-        <button type="button" class="btn primary" data-act="follow">Follow this line</button>
+        <span class="lp pv-steps">
+          <button type="button" data-act="prev" aria-label="Previous move" ${v.atStart ? 'disabled' : ''}>‹</button>
+          <button type="button" data-act="play" aria-label="${v.playing ? 'Pause' : 'Play'}">${v.playing ? '⏸' : '⏵'}</button>
+          <button type="button" data-act="next" aria-label="Next move" ${v.atEnd ? 'disabled' : ''}>›</button>
+        </span>
+        <button type="button" class="btn primary" data-act="follow">Follow</button>
       </div>`;
     el.querySelectorAll('[data-tok]').forEach((b) => {
       const t = toks[Number(/** @type {HTMLElement} */ (b).dataset.tok)];
@@ -121,7 +128,9 @@ const VIEWS = {
       b.addEventListener('click', () => h.onToken(t, {}));
     });
     el.querySelector('[data-act="back"]').addEventListener('click', h.onPreviewBack);
-    el.querySelector('[data-act="replay"]').addEventListener('click', h.onPreviewReplay);
+    el.querySelector('[data-act="prev"]').addEventListener('click', h.onLinePrev);
+    el.querySelector('[data-act="next"]').addEventListener('click', h.onLineNext);
+    el.querySelector('[data-act="play"]').addEventListener('click', h.onLinePlay);
     el.querySelector('[data-act="follow"]').addEventListener('click', h.onPreviewFollow);
   },
 

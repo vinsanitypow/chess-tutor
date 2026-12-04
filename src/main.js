@@ -29,7 +29,10 @@ import { registerServiceWorker } from './pwa/register.js';
 import { criticalMoment } from './core/critical.js';
 import { parseSettings, questionsFor, SETTINGS_KEY, parsePractice, PRACTICE_KEY } from './core/settings.js';
 import { lazyBook, displayName } from './core/openings.js';
-import { openingPhase, openingFacts, currentOpening, opponentLeftBook, tickerLine, moveBookStatus, predictionBook, sideOpenings } from './core/phase.js';
+import { openingPhase, openingFacts, currentOpening, opponentLeftBook, tickerLine, moveBookStatus, predictionBook, sideOpenings, stillInBook } from './core/phase.js';
+import { moveIdeas } from './core/ideas.js';
+import { lazyGuides, gameNames, markGuideText, guideChunks, noteFens } from './core/guides.js';
+import { guideCard } from './core/guideview.js';
 import { gameRecord, exportGames, idbStore, memoryStore, newGameId, newMoveRecord } from './core/archive.js';
 import { bookReply, bookHints, practiceDeviation, practiceStatus, followLine, previewLine, nextLineMove, PREVIEW_PLIES } from './core/practice.js';
 import { overlayView, engineArrows, parseLayers, LAYERS_KEY } from './core/overlays.js';
@@ -113,6 +116,14 @@ const getBook = () =>
     return book;
   });
 
+// The authored opening guides (public/guides.json), loaded once like the book; the app
+// works without them.
+const getGuides = lazyGuides(async () => {
+  const res = await fetch('./guides.json');
+  if (!res.ok) throw new Error(`guides.json: HTTP ${res.status}`);
+  return res.json();
+});
+
 const analyst = new Engine('analyst');
 const opponent = new Engine('opponent');
 
@@ -190,6 +201,12 @@ const state = {
   records: /** @type {MoveRecord[]} */ ([]),
   /** @type {import('./core/openings.js').Book | null} */
   book: null,
+  /** The authored opening guides (core/guides.js), once loaded. */
+  guides: /** @type {import('./core/guides.js').Guides | null} */ (null),
+  /** The Guide panel's card for the current position (rebuilt when the position changes). */
+  guideCache: /** @type {any} */ ({ card: null }),
+  /** A stale passive card with the guide's pages added (rebuilt when either changes). */
+  guideMerge: /** @type {any} */ (null),
   /**
    * The line the opponent steers to: practice mode's line, or (`follow`) one the player
    * chose mid-game, whose `uci` is the game's moves plus the book's route to it.
@@ -392,7 +409,7 @@ function render() {
   renderPanel(els.panel, panelView(), PANEL_HANDLERS);
   // Overlays (these may scroll inside; the game screen never does).
   els.changeOpening.hidden = state.settings.mode !== 'practice';
-  renderPicker(els.picker, { open: state.pickerOpen, book: state.book, current: state.practiceChoice }, { onPick: onPickOpening, onClose: closePicker });
+  renderPicker(els.picker, { open: state.pickerOpen, book: state.book, current: state.practiceChoice, guides: state.guides }, { onPick: onPickOpening, onClose: closePicker });
   const p = state.pending;
   renderLineSearch(
     els.lineSearch,
@@ -452,10 +469,11 @@ function settledLines(game, plies) {
 }
 
 /**
- * Everything drawn on the board, bottom to top: overlay rings (under the pieces; dimmed
- * while a card shows arrows), the analyst's arrows, the next move of a followed line,
- * book hints and the card's shapes; or, while a token is tapped, its cue alone. Square classes:
- * overlay tints and dots, the card page's squares (faint), the tapped token (strong).
+ * Everything drawn on the board: overlay rings (under the pieces; dimmed while a card
+ * shows arrows) and ONE family of arrows, by priority: a tapped token's cue > the card's
+ * arrows > the next move of a followed line > the overlays (the analyst's arrows, which
+ * stay off while the game is in book; book hints; hint mode). Square classes: overlay
+ * tints and dots, the card page's squares (faint), the tapped token (strong).
  */
 function drawBoardLayers() {
   const L = state.line;
@@ -464,9 +482,11 @@ function drawBoardLayers() {
   const add = (sq, c) => (classes[sq] = classes[sq] ? `${classes[sq]} ${c}` : c);
   state.shown = { next: null, hint: false };
   if (L) {
-    // The line player: only a tapped move of its caption (or the preview's sentence).
+    // The line player: a tapped move of its caption (or the preview's sentence); a
+    // preview shows its next move as an arrow on the position it is at.
     if (cue) cue.squares.forEach((q) => add(q, 'tok-strong'));
-    board.setShapes(cue ? cue.shapes : []);
+    const nextUci = L.preview && L.index < L.uci.length ? L.uci[L.index] : null;
+    board.setShapes(cue ? cue.shapes : nextUci ? [{ orig: nextUci.slice(0, 2), dest: nextUci.slice(2, 4), brush: 'blue' }] : []);
     board.setSquareClasses(classes);
     els.board.classList.remove('ov-dim');
     return;
@@ -478,33 +498,36 @@ function drawBoardLayers() {
   const rings = ov.shapes.map((x) => ({ ...x, brush: busy ? `${x.brush}Dim` : x.brush, below: true }));
   const card = currentCard();
   const playersTurn = state.ready && !state.stage && G.status(g) === 'playing' && G.turn(g) === state.playerColor && !state.error;
-  const extras = [];
-  // The analyst's top 3 for the position the player just left: on the move card, and
-  // (layer on) kept on the player's next turn.
-  if (card?.engine && (state.stage === 'feedback' ? state.cardIndex === 0 : !state.passive?.stale)) {
-    extras.push(...card.engine.map((x) => ({ ...x, brush: 'engineDim' })));
-  } else if (playersTurn && state.layers.engineAfter && state.lastEngine) {
-    extras.push(...state.lastEngine);
-  }
-  if (playersTurn) {
-    const next = state.settings.showNextMove ? nextLineMove(state.book, g, state.practice) : null;
-    if (next) {
-      extras.push({ orig: next.slice(0, 2), dest: next.slice(2, 4), brush: 'nextMove' });
-      state.shown.next = next;
+  const next = playersTurn && state.settings.showNextMove ? nextLineMove(state.book, g, state.practice) : null;
+  let arrows = [];
+  if (state.cardShapes.length) arrows = state.cardShapes;
+  else if (next) {
+    arrows = [{ orig: next.slice(0, 2), dest: next.slice(2, 4), brush: 'nextMove' }];
+    state.shown.next = next;
+  } else {
+    // Overlays. The analyst's top 3 for the position the player just left: on the move
+    // card, and (layer on) kept on the player's next turn; not while the game is in book.
+    const inBook = Boolean(state.book && stillInBook(state.book, g));
+    if (!inBook && card?.engine && (state.stage === 'feedback' ? state.cardIndex === 0 : !state.passive?.stale)) {
+      arrows.push(...card.engine.map((x) => ({ ...x, brush: 'engineDim' })));
+    } else if (!inBook && playersTurn && state.layers.engineAfter && state.lastEngine) {
+      arrows.push(...state.lastEngine);
     }
-    if (state.settings.bookHints) extras.push(...bookHints(state.book, g, state.practice).filter((h) => !next || h.orig + h.dest !== next.slice(0, 4)));
-    // Hint mode: the analyst's top 3 for this position (once its search is done).
-    const lines = state.layers.hint ? settledLines(g, g.history.length) : null;
-    if (lines) {
-      extras.push(...engineArrows(lines));
-      state.shown.hint = true;
+    if (playersTurn) {
+      if (state.settings.bookHints) arrows.push(...bookHints(state.book, g, state.practice));
+      // Hint mode: the analyst's top 3 for this position (once its search is done).
+      const lines = state.layers.hint ? settledLines(g, g.history.length) : null;
+      if (lines) {
+        arrows.push(...engineArrows(lines));
+        state.shown.hint = true;
+      }
     }
   }
   cardPageSquares(els.panel).forEach((q) => add(q, 'tok-faint'));
   if (cue) cue.squares.forEach((q) => add(q, 'tok-strong'));
   // A tapped token's cue stands alone (its arrows are exactly what the sentence counts);
   // the card's own arrows come back when it is cleared.
-  board.setShapes(cue ? [...rings, ...cue.shapes] : [...rings, ...extras, ...state.cardShapes]);
+  board.setShapes(cue ? [...rings, ...cue.shapes] : [...rings, ...arrows]);
   board.setSquareClasses(classes);
   els.board.classList.toggle('ov-dim', busy);
 }
@@ -531,6 +554,44 @@ function showMoveCue(uci) {
   onToken({ t: 'mv', s: '', uci }, {});
 }
 
+/**
+ * The Guide panel's card for the current position on the player's turn in the opening
+ * (core/guideview.js), or null. Built once per position; in practice the opening's
+ * overview comes first until the player's first move.
+ */
+function guidePanelCard() {
+  const g = state.game;
+  const pr = state.practice;
+  const gd = pr && !pr.follow && lastPlayerPly(g) < 0 && state.guides ? state.guides.forName(pr.line.name) : null;
+  const c = state.guideCache;
+  if (c.game === g && c.you === state.playerColor && c.note === state.note && c.guides === state.guides && c.book === state.book && c.gd === gd) return c.card;
+  const card = guideCard({
+    book: state.book, guides: state.guides, game: g, you: state.playerColor, note: state.note,
+    overview: gd ? { title: gd.title, text: gd.overview } : null,
+  });
+  state.guideCache = { game: g, you: state.playerColor, note: state.note, guides: state.guides, book: state.book, gd, card };
+  return card;
+}
+
+/**
+ * A passive card whose move the opponent has answered, with the Guide panel's pages after
+ * its own (on a new page). The guide's tokens are about the position now, not the one
+ * after the player's move: they get their own `now` position.
+ */
+function passiveWithGuide(card, gc) {
+  const m = state.guideMerge;
+  if (m?.card === card && m.gc === gc) return m.merged;
+  const now = (segs) => segs.map((x) => (x.t === 'sq' ? { ...x, at: 'now' } : x));
+  const extra = gc.items.map((it, i) => ({ ...it, segs: it.segs?.map(now), pageBreak: i === 0 || it.pageBreak }));
+  const merged = { ...card, items: [...card.items, ...extra], fens: { ...card.fens, now: gc.fens.after } };
+  state.guideMerge = { card, gc, merged };
+  return merged;
+}
+
+/** Whether it is the player's turn in a game that goes on (nothing pending). */
+const playersTurnNow = () =>
+  state.ready && !state.stage && !state.error && !state.thinking && G.status(state.game) === 'playing' && G.turn(state.game) === state.playerColor;
+
 /** What the bottom panel shows: one thing at a time. */
 function panelView() {
   const p = state.pending;
@@ -541,10 +602,17 @@ function panelView() {
     const pv = L0.preview;
     return {
       mode: 'preview', name: pv.name, short: pv.short, segs: pv.coop ? parseSegs(pv.coop) : null, more: pv.more,
-      playing: L0.playing, atEnd: L0.index >= L0.frames.length - 1, activeTok: state.cue?.tok ?? null,
+      playing: L0.playing, atStart: L0.index === 0, atEnd: L0.index >= L0.frames.length - 1, activeTok: state.cue?.tok ?? null,
     };
   }
-  const card = currentCard();
+  let card = currentCard();
+  // The player's turn after a passive card: the guide's pages follow its own.
+  if (card?.last === 'passive' && state.passive?.stale && playersTurnNow()) {
+    const gc = guidePanelCard();
+    if (gc) card = passiveWithGuide(card, gc);
+  }
+  // The player's turn with nothing else to show, in the opening: the Guide panel.
+  if (!card && !s && playersTurnNow() && !G.claimable(state.game)) card = guidePanelCard();
   if (card) {
     const L = state.line;
     const g = state.game;
@@ -556,7 +624,7 @@ function panelView() {
       line: L && { title: L.title, index: L.index, length: L.frames.length - 1, playing: L.playing },
       chosen: state.practice?.follow ? state.practice.line.name : null,
       // A passive card's foot says whose move it is (the status line is hidden).
-      status: card.last === 'passive' ? (state.thinking || G.turn(g) !== state.playerColor ? 'They’re thinking…' : G.isCheck(g) ? 'Your move · check' : 'Your move') : '',
+      status: card.last === 'passive' || card.last === 'guide' ? (state.thinking || G.turn(g) !== state.playerColor ? 'They’re thinking…' : G.isCheck(g) ? 'Your move · check' : 'Your move') : '',
       activeTok: state.cue?.tok ?? null,
     };
   }
@@ -610,15 +678,9 @@ const PANEL_HANDLERS = {
     render();
   },
   onPreviewBack: () => exitLine(),
-  onPreviewReplay: () => {
-    if (!state.line) return;
-    state.cue = null;
-    state.line.index = 0;
-    pauseLine();
-    playLine();
-    render();
-  },
   onPreviewFollow: () => onPreviewFollow(),
+  // A book move on the Guide panel: preview the line it leads to, from that move.
+  onOption: (index, uci) => startPreview(index, 'guide', uci),
 };
 
 /**
@@ -996,12 +1058,12 @@ function onSheetFollow(index, name) {
 
 /**
  * Play named line `index` on the board from the current position (the moves still
- * needed, up to PREVIEW_PLIES), with Follow this line / Replay / Back. `from`: where the
+ * needed, up to PREVIEW_PLIES), with Follow / ‹ ⏵ › / Back. `from`: where the
  * name was tapped (the card, the sheet, the line picker), so Follow does what a tap
  * there used to do.
  */
-function startPreview(index, from) {
-  const pv = state.book ? previewLine(state.book, state.game, index, state.playerColor) : null;
+function startPreview(index, from, first = null) {
+  const pv = state.book ? previewLine(state.book, state.game, index, state.playerColor, first) : null;
   if (!pv) {
     // Not reachable as a preview (e.g. a custom start): follow as before.
     if (from === 'linepick') return onFollowPick(index);
@@ -1015,7 +1077,7 @@ function startPreview(index, from) {
     kind: 'preview', title: `Preview: ${pv.short}`, frames, caption: numberedMoves(pv.start, san), uci: pv.uci,
     index: 0, playing: false, timer: null, preview: { ...pv, from },
   };
-  playLine();
+  // No autoplay: the board shows the first move as an arrow; ‹ › step, ⏵ plays.
   render();
 }
 
@@ -1096,8 +1158,12 @@ async function showCard(p) {
   if (state.pending !== p) return; // new game or draw claim meanwhile
   const tags = p.tags ?? [];
   const grades = tags.length ? gradeTags(tags, facts) : [];
+  // What the move prepares (opening ideas), and the guide's note for it if there is one.
+  facts.ideas = moveIdeas(p.move.fenBefore, p.move.uci, { book: state.book, facts });
+  const hit = state.guides && state.book ? state.guides.noteFor(p.gameAfter, p.record.ply, gameNames(state.book, p.gameAfter)) : null;
+  const guide = hit ? { texts: guideChunks(hit.note.text).map((t) => markGuideText(t, noteFens(p.gameAfter, p.record.ply), p.move.color)) } : null;
   // No tag given: the card reports what the move does, without a grade.
-  let fb = buildFeedback(facts, grades, missed(facts, tags), { effects: true });
+  let fb = buildFeedback(facts, grades, missed(facts, tags), { effects: true, guide });
   const e = facts.engine;
   Object.assign(p.record, {
     tags: p.tags,
@@ -1642,6 +1708,7 @@ if (import.meta.env.DEV) {
     onSheetFollow, archive, ticker, startPreview, onPreviewFollow, onToken, onLayersChange, showMoveCue, opponentTurn,
     panelHandlers: PANEL_HANDLERS, cardPageSquares: () => cardPageSquares(els.panel),
     openSheet: () => ((state.sheetOpen = true), render()),
+    guidePanelCard, getGuides, stepLine, toggleLinePlay,
   };
 }
 
@@ -1666,6 +1733,10 @@ render();
 // The first game needs the book: load it while the engines start.
 getBook().then((book) => {
   state.book = book;
+  render();
+});
+getGuides().then((guides) => {
+  state.guides = guides;
   render();
 });
 Promise.all([analyst.init(), opponent.init()])

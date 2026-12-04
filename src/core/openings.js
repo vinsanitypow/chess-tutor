@@ -202,6 +202,22 @@ const commonPrefix = (segs) => {
   return segs[0].slice(0, n);
 };
 
+/**
+ * A short label for `name` next to the opening the game is in: its family's short label
+ * when the family differs ("French"), the variation's when the variation differs
+ * ("Najdorf", "Classical Sicilian"), else the first sub-variation that differs ("Breyer
+ * Defense"). The same name as `current`: its side label.
+ * @param {string} name
+ * @param {string | null} current
+ */
+export function distinctLabel(name, current) {
+  const s = segments(name);
+  const base = current ? segments(current) : [];
+  const i = s.findIndex((x, j) => x !== base[j]);
+  if (i <= 1) return sideLabel(name);
+  return trimVariation(s[i]);
+}
+
 /** The most specific of several names for one position (the longest). */
 const pickName = (list) => list.reduce((a, b) => (b.name.length > a.name.length ? b : a));
 /** How many groups reach() lists as "continues as". */
@@ -239,6 +255,8 @@ export function createBook(data) {
   };
 
   const startKey = bookKey(INITIAL_FEN);
+  /** Node index -> the named lines through it (linesThrough), cached. */
+  const throughCache = new Map();
   /** Node index -> named lines ending in its subtree (itself included), cached. */
   const subtreeCache = new Map();
   const subtree = (root) => {
@@ -538,6 +556,59 @@ export function createBook(data) {
       if (root === undefined) return [];
       const nodes = subtree(root);
       return book.search(query, (li) => nodes.has(endOf(li)));
+    },
+    /**
+     * The named lines whose own move order passes through a position, each with the
+     * number of moves played when it got there (`ply`). Cached per position.
+     * @param {string | Chess} p
+     * @returns {{ index: number, ply: number }[]}
+     */
+    linesThrough(p) {
+      const root = nodeIndex(p);
+      if (root === undefined) return [];
+      if (throughCache.has(root)) return throughCache.get(root);
+      const out = [];
+      data.lines.forEach((l, li) => {
+        let cur = 0;
+        if (cur === root) return out.push({ index: li, ply: 0 });
+        const moves = l[2] ? l[2].split(' ') : [];
+        for (let i = 0; i < moves.length; i++) {
+          cur = data.nodes[cur][3][moves[i]];
+          if (cur === undefined) return;
+          if (cur === root) return out.push({ index: li, ply: i + 1 });
+        }
+      });
+      if (throughCache.size > 64) throughCache.clear();
+      throughCache.set(root, out);
+      return out;
+    },
+    /**
+     * How often the side that just moved into a position plays one of `moves` (UCI)
+     * within its next `own` moves, over the named lines through the position that go on
+     * at least to that side's next move. `lines` counts those lines, `hits` the ones that
+     * play the move. Named lines are a rough proxy for what is played, not statistics.
+     * @param {string | Chess} p  the position after the side's move (the other side to move)
+     * @param {string[]} moves
+     * @param {number} [own]
+     * @returns {{ lines: number, hits: number }}
+     */
+    followRate(p, moves, own = 3) {
+      let lines = 0;
+      let hits = 0;
+      for (const { index, ply } of book.linesThrough(p)) {
+        const ucis = data.lines[index][2] ? data.lines[index][2].split(' ') : [];
+        if (ucis.length <= ply + 1) continue; // the line ends before this side moves again
+        lines++;
+        for (let k = 0; k < own; k++) {
+          const m = ucis[ply + 1 + 2 * k];
+          if (m === undefined) break;
+          if (moves.includes(m)) {
+            hits++;
+            break;
+          }
+        }
+      }
+      return { lines, hits };
     },
     /** A named line by index. */
     line: lineAt,

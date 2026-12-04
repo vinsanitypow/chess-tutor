@@ -5,7 +5,11 @@ import { segsOf } from './tokens.js';
 
 /**
  * @typedef {{
- *   kind: string,          // why | refutation | better | faster | opening | practice | tag | effects | missed | prediction
+ *   kind: string,          // why | refutation | better | faster | opening | practice | tag | effects | idea | guide | missed | prediction
+ *   badge?: string,        // a small label above the text ("Guide": authored, not computed)
+ *   heading?: string,      // a small title line above the text
+ *   cont?: boolean,        // continues the item before it (a long text in chunks)
+ *   pageBreak?: boolean,   // starts a new page
  *   texts: string[],
  *   segs?: import('./tokens.js').Seg[][],   // each text as segments (tappable squares and moves)
  *   cls?: string,          // look hint: grade of a tag line, prefix of a missed line …
@@ -20,6 +24,7 @@ import { segsOf } from './tokens.js';
  *   items: CardItem[], shapes: object[], lines: Record<string, any>,
  *   fens: Record<string, string | null>,   // the positions its tokens refer to
  *   autoplay: string | null,
+ *   firstMax?: number | null,   // items on the first page at most (opening phase)
  *   last: 'next' | 'continue' | 'deviation' | 'passive',   // what the last page's buttons do
  * }} Card
  *   'passive': feedback on a move without questions, shown while the game goes on (no
@@ -38,7 +43,7 @@ export function moveItems(fb) {
   const refutation = fb.refutation ? [{ kind: 'refutation', texts: [fb.refutation.text], line: fb.lines?.refutation ? 'refutation' : undefined }] : [];
   const better = fb.better ? [{ kind: 'better', texts: [fb.better.text], line: fb.lines?.better ? 'better' : undefined }] : [];
   const faster = fb.faster ? [{ kind: 'faster', texts: [fb.faster.text] }] : [];
-  const opening = fb.opening
+  const openingAll = fb.opening
     ? fb.opening.texts.map((t, i) => {
         const it = { kind: 'opening', texts: [t] };
         const lead = (fb.opening.leads ?? []).find((l) => l.index === i && l.choices.length);
@@ -48,6 +53,12 @@ export function moveItems(fb) {
         return it;
       })
     : [];
+  // How the move fits the book goes first; the names it can lead to come after the tag.
+  const fit = fb.opening?.fit ? openingAll.slice(0, 1) : [];
+  const opening = fb.opening?.fit ? openingAll.slice(1) : openingAll;
+  // The authored guide note, under its "Guide" label, then what the move prepares.
+  const guide = (fb.guide?.texts ?? []).map((t, i) => (i === 0 ? { kind: 'guide', badge: 'Guide', texts: [t] } : { kind: 'guide', cont: true, texts: [t] }));
+  const ideas = fb.ideaLine ? [{ kind: 'idea', cls: fb.ideaLine.muted ? 'said' : undefined, texts: fb.ideaLine.texts }] : [];
   const tags = fb.tagLines.map((l) =>
     l.muted ? { kind: 'tag', cls: 'said', texts: [l.text] } : { kind: 'tag', cls: `g-${l.grade}`, label: l.label, texts: [l.body] },
   );
@@ -55,8 +66,8 @@ export function moveItems(fb) {
   const effects = fb.effectsLine ? [{ kind: 'effects', cls: fb.effectsLine.muted ? 'said' : undefined, texts: [fb.effectsLine.text] }] : [];
   const missed = fb.missedLines.map((l) => ({ kind: 'missed', cls: `m-${l.prefix.toLowerCase()}`, label: l.prefix, texts: [l.body] }));
   const order = fb.whyFirst
-    ? [practice, why, opening, refutation, better, faster, tags, effects, missed]
-    : [practice, opening, tags, effects, missed, better, refutation, faster];
+    ? [practice, why, fit, guide, opening, refutation, better, faster, tags, ideas, effects, missed]
+    : [practice, fit, guide, ideas, tags, opening, effects, missed, better, refutation, faster];
   for (const part of order) items.push(...part);
   return withSegs(items, fb.segs);
 }
@@ -65,6 +76,8 @@ export function moveItems(fb) {
 const withSegs = (items, segs) => items.map((it) => ({ ...it, segs: it.texts.map((t) => segsOf(t, segs)) }));
 
 const pct = (x) => `${Math.round(x)}%`;
+/** Items on a move card's first page in the opening phase, at most. */
+export const FIRST_PAGE_ITEMS = 2;
 
 /**
  * Split the feedback into cards. The prediction card only exists when the player
@@ -88,6 +101,8 @@ export function splitCards(fb) {
     lines: moveLines,
     autoplay: fb.autoplay,
     last: fb.practice ? 'deviation' : pred ? 'next' : 'continue',
+    // In the opening phase the first page holds at most two items (a short read per move).
+    firstMax: fb.phase ? FIRST_PAGE_ITEMS : null,
   };
   if (!pred) return [move];
   const [first, ...rest] = pred.texts;

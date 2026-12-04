@@ -1,0 +1,102 @@
+# Opening guide: Ruy Lopez (Spanish Opening)
+# Original text written for Chess Tutor. Ideas are general chess knowledge; wording is ours.
+id: ruy-lopez
+title: Ruy Lopez
+family_match: "Ruy Lopez"
+main_side: white
+
+overview: >
+  After 1.e4 e5 2.Nf3 Nc6, White's bishop goes to b5 to pressure the knight that defends
+  e5. It's a slow squeeze rather than a quick attack: White builds the center with c3 and
+  d4 while keeping the pressure on.
+
+plans:
+  white:
+    - Build the center with c3 and d4.
+    - Reroute the b1 knight via d2 and f1 to g3, toward the kingside.
+    - Keep the bishop on the a2–g8 diagonal, aiming at f7.
+  black:
+    - Hold e5 firmly; that pawn is the heart of Black's position.
+    - Expand on the queenside with …b5, …Na5 and …c5.
+    - The …d5 break, once it's well prepared.
+
+notes:
+  - at: "1.e4 e5"
+    text: >
+      Both sides claim the center. Black's pawn on e5 is now a target for White's knight.
+
+  - at: "1.e4 e5 2.Nf3"
+    text: >
+      Develops with an attack on e5.
+
+  - at: "1.e4 e5 2.Nf3 Nc6"
+    text: >
+      Develops and defends e5.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5"
+    text: >
+      The Ruy Lopez. The bishop pressures the knight that defends e5. It isn't a real threat
+      yet: after Bxc6 and Nxe5, Black wins the pawn back with …Qd4. It's long-term pressure
+      while White prepares c3 and d4.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6"
+    text: >
+      The Morphy Defense. Black asks the bishop what it wants, gains queenside space, and
+      can chase the bishop later with …b5.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4"
+    text: >
+      Keeps the pressure on c6. The bishop usually drops back to b3 later, where it aims at f7.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Bxc6"
+    text: >
+      The Exchange Variation. White gives up the bishop pair to double Black's c-pawns. The
+      long-term hope is an endgame where White's four kingside pawns beat Black's three.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6"
+    text: >
+      Develops and attacks e4.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O"
+    text: >
+      White castles even though e4 looks loose. If Black takes it (the Open Ruy, …Nxe4),
+      Re1 or d4 wins the pawn back with active play.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7"
+    text: >
+      The Closed Ruy. Black prepares to castle and keeps the center solid.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1"
+    text: >
+      Defends e4. Now Bxc6 followed by Nxe5 really would win a pawn, so Black usually
+      answers …b5.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5"
+    text: >
+      Chases the bishop to end the pressure on c6, gaining queenside space.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3"
+    text: >
+      The bishop settles on the a2–g8 diagonal, aiming at f7.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6"
+    text: >
+      Supports e5 and opens the c8 bishop.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 8.c3"
+    text: >
+      Prepares d4 and gives the bishop a retreat square on c2 if Black plays …Na5.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 8.c3 O-O 9.h3"
+    text: >
+      Stops …Bg4, which would pin the f3 knight and weaken White's control of d4 before
+      White plays it.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 O-O 8.c3 d5"
+    text: >
+      The Marshall Attack. Black gives a pawn for fast piece play against White's kingside.
+
+  - at: "1.e4 e5 2.Nf3 Nc6 3.Bb5 Nf6"
+    text: >
+      The Berlin. Black counterattacks e4 right away. Main lines often reach an early queen
+      trade where Black can't castle but has the bishop pair and a very solid position.

@@ -147,6 +147,12 @@ export function openingFacts(book, game, ply, follow = null) {
       name: displayName(after),
       // The opening the game is in now (a deeper transposition counts), for "Fits the …".
       current: currentName(after),
+      // A short label for the book headline ("📖 Classical Sicilian"): the position's own
+      // name (any move order) first, so the headline names what is on the board.
+      label: (() => {
+        const n = book.nameAt(h.fenAfter)?.name ?? currentName(after);
+        return n ? sideLabel(n) : null;
+      })(),
       // The position's own name (any move order) for "leaves the Najdorf for the
       // Scheveningen": here the position matters, not how the game got there.
       short: (() => {

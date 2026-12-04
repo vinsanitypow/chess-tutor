@@ -81,6 +81,7 @@ function build(el, v) {
     if (b.dataset.tok) el._h.onToken?.(el._toks[Number(b.dataset.tok)], el._card.fens ?? {});
     else if (b.dataset.line) el._h.onShowLine(b.dataset.line);
     else if (b.dataset.follow) el._h.onFollow(Number(b.dataset.follow), b.dataset.name);
+    else if (b.dataset.option) el._h.onOption?.(Number(b.dataset.option), b.dataset.uci);
   });
   el._foot.addEventListener('click', (ev) => {
     const b = /** @type {HTMLElement} */ (ev.target).closest('button');
@@ -111,7 +112,8 @@ function repaginate(el, avail) {
   const gap = parseFloat(getComputedStyle(m).rowGap) || 0;
   m.remove();
   el._avail = avail;
-  el._pages = paginate(heights, avail, gap);
+  const breaks = items.flatMap((it, i) => (it.pageBreak ? [i] : []));
+  el._pages = paginate(heights, avail, gap, { firstMax: el._card.firstMax ?? null, breaks, cont: items.map((it) => Boolean(it.cont)) });
   // Keep the item the player was reading on screen.
   el._page = Math.max(0, el._pages.findIndex((p) => p.includes(firstShown)));
 }
@@ -136,7 +138,7 @@ function markActive(el) {
  * @param {any[]} toks  token registry for this page (button data-tok = index)
  */
 function itemHtml(it, chosen, toks) {
-  const cls = `item item-${it.kind}${it.cls ? ` ${it.cls}` : ''}`;
+  const cls = `item item-${it.kind}${it.cls ? ` ${it.cls}` : ''}${it.cont ? ' cont' : ''}`;
   let body;
   if (it.leads) {
     body =
@@ -147,6 +149,14 @@ function itemHtml(it, chosen, toks) {
       '</div>';
   } else {
     body = it.texts.map((t, i) => `<p>${i === 0 && it.label ? `<b>${esc(it.label)}:</b>` : ''}${it.segs?.[i] ? segsHtml(it.segs[i], toks) : esc(t)}</p>`).join('');
+  }
+  if (it.heading) body = `<p class="item-head">${esc(it.heading)}</p>${body}`;
+  if (it.badge) body = `<span class="item-badge">${esc(it.badge)}</span>${body}`;
+  if (it.options) {
+    // Book moves to choose from, each with the line it leads to (tap: preview it).
+    body += `<div class="options">${it.options
+      .map((o) => `<button type="button" class="option" data-option="${o.index}" data-uci="${esc(o.uci)}"><b>${esc(o.label)}</b>${o.name ? ` <span>${esc(o.name)}</span>` : ''}</button>`)
+      .join('')}</div>`;
   }
   const btns = [
     it.line ? `<button type="button" class="show-line" data-line="${esc(it.line)}">Show line</button>` : '',
@@ -174,8 +184,9 @@ function drawFoot(el) {
   const deviation = v.card.last === 'deviation';
   const dots = n > 1 ? `<span class="dots" aria-label="Page ${p + 1} of ${n}">${Array.from({ length: n }, (_, i) => `<i class="${i === p ? 'on' : ''}"></i>`).join('')}</span>` : '';
   const prev = n > 1 ? `<button type="button" class="nav" data-act="prev" aria-label="Previous page" ${p === 0 ? 'disabled' : ''}>‹</button>` : '';
-  if (v.card.last === 'passive') {
-    // Shown while the game goes on: no Continue; the player's next move replaces it.
+  if (v.card.last === 'passive' || v.card.last === 'guide') {
+    // Shown while the game goes on (the Guide panel: on the player's turn): no Continue;
+    // the player's next move replaces it.
     const next = n > 1 ? `<button type="button" class="nav" data-act="next" aria-label="Next page" ${last ? 'disabled' : ''}>›</button>` : '';
     el._foot.innerHTML = `<span class="foot-status">${esc(v.status ?? '')}</span><span class="spacer"></span>${prev}${dots}${next}`;
     return;

@@ -1,0 +1,78 @@
+# Opening guide: London System
+# Original text written for Chess Tutor. Ideas are general chess knowledge; wording is ours.
+id: london
+title: London System
+family_match: "London System"
+main_side: white
+system: true   # a setup, not a fixed move order: notes can also match by move ("when")
+
+overview: >
+  A setup for White after 1.d4: the dark-squared bishop goes to f4 early, then e3, c3,
+  Nf3, Bd3, Nbd2 and castling. The setup barely changes whatever Black does, which makes
+  it easy to learn and hard to surprise.
+
+plans:
+  white:
+    - A knight on e5, backed by pawns and pieces.
+    - A kingside attack with the bishops on d3 and f4 aimed at Black's king, sometimes with h4.
+    - The e4 break to open the center when it's well prepared.
+  black:
+    - Hit d4 with …c5 and …Nc6.
+    - Pressure the b2 pawn with …Qb6 (it lost its defender when the bishop left c1).
+    - Trade off the London bishop with …Bd6.
+    - The …e5 break, if White allows it.
+
+notes:
+  - at: "1.d4 d5 2.Bf4"
+    text: >
+      The London. The bishop comes out before e3, so it won't be shut in behind White's own
+      pawns.
+
+  - at: "1.d4 Nf6 2.Bf4"
+    text: >
+      The London against …Nf6. Same idea: the bishop gets out before e3 blocks it in.
+
+  - at: "1.d4 d5 2.Nf3 Nf6 3.Bf4"
+    text: >
+      The London by a different move order. The bishop still develops before e3.
+
+  # Setup moves: match by move within the London family, whatever the move order.
+  - when: { side: white, move: "e3" }
+    text: >
+      Builds the base of a solid pawn triangle (c3, d4, e3) and opens a path for the f1
+      bishop.
+
+  - when: { side: white, move: "c3" }
+    text: >
+      Supports d4 and opens the b3 square for the queen, from where it can hit b7 and d5.
+
+  - when: { side: white, move: "Bd3" }
+    text: >
+      Aims at h7. Together with the bishop on f4, it points at Black's kingside after
+      Black castles.
+
+  - when: { side: white, move: "Nbd2" }
+    text: >
+      Goes to d2 rather than c3, keeping c3 free for the pawn and supporting a later e4 break.
+
+  - when: { side: white, move: "h3" }
+    text: >
+      Gives the f4 bishop a retreat on h2, so …Nh5 can't chase it into a trade.
+
+  - when: { side: black, move: "c5" }
+    text: >
+      Black's main counterplay: attacks d4 from the side. Watch for …Qb6 next, hitting b2.
+
+  - when: { side: black, move: "Qb6" }
+    text: >
+      Attacks b2, which lost its defender when the bishop left c1, and adds pressure on d4.
+      White usually answers Qb3 or Qc1.
+
+  - when: { side: black, move: "Bd6" }
+    text: >
+      Offers to trade the London bishop, often White's best piece in this setup.
+
+  - when: { side: black, move: "Nh5" }
+    text: >
+      Chases the f4 bishop. Without a retreat on h2 (h3 played), White may have to give up
+      the bishop pair.

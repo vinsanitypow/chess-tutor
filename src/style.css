@@ -16,6 +16,8 @@
   --mistake: #d46a00;
   --blunder: #b3261e;
   --book: #5b4a8b;
+  --guide: #2e6b5e;
+  --guide-bg: #ebf4f1;
   --prediction: #1d4fb8;
   --decided: #2f3b52;
   --why-bg: #fbeceb;
@@ -271,6 +273,7 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .card.acc-mistake { --card-accent: var(--mistake); }
 .card.acc-blunder { --card-accent: var(--blunder); }
 .card.acc-book { --card-accent: var(--book); }
+.card.acc-guide { --card-accent: var(--guide); }
 .card.acc-prediction { --card-accent: var(--prediction); }
 .card.acc-decided { --card-accent: var(--decided); }
 .card-head {
@@ -319,6 +322,41 @@ button { font: inherit; color: inherit; touch-action: manipulation; }
 .m-missed b { color: var(--blunder); }
 .item.said p { color: var(--muted); font-size: 0.94em; }
 .item-effects p { color: var(--text); }
+/* authored guide notes carry a small "Guide" label; computed feedback never does */
+.item-guide { padding: 5px 8px; background: var(--guide-bg); border-radius: 4px; }
+.item-badge {
+  display: inline-block;
+  margin-bottom: 2px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--guide);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+/* a long guide text in chunks reads as one box (unless a chunk starts a page) */
+.item.cont { margin-top: calc(-1 * var(--gap)); padding-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.card-page > .item.cont:first-child { margin-top: 0; padding-top: 5px; }
+.item .item-head { font-weight: 700; font-size: var(--font-small); color: var(--muted); }
+.item-badge + .item-head { display: inline; margin-left: 6px; }
+.item-badge + .item-head + p { margin-top: 2px; }
+/* the Guide panel's book moves: the move and the line it leads to (tap: preview) */
+.options { display: flex; flex-wrap: wrap; gap: var(--gap); margin-top: 4px; }
+.option {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: var(--font-small);
+}
+.option b { font-size: var(--font); }
+.option span { color: var(--muted); }
 .card-foot .foot-status { color: var(--muted); font-size: var(--font-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .show-line {
   height: 34px;
@@ -501,6 +539,11 @@ cg-container svg.cg-shapes line[stroke='#1e9e45'] { stroke-dasharray: 0.08 0.26;
 
 .sheet-sides { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: var(--font-small); }
 .pv-coop { margin: 0; }
+/* the preview's controls: Back · ‹ ⏵ › · Follow, one row even on the 320 px SE */
+.pv-row { flex-wrap: nowrap; align-items: center; }
+.pv-row .btn { flex: none; }
+.pv-steps { display: grid; grid-template-columns: repeat(3, 1fr); flex: 1 1 auto; min-width: 0; }
+.badge-guide { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--guide); color: var(--on-accent); font-size: 11px; font-weight: 700; }
 .layers-form .layer { align-items: flex-start; padding: 4px 0; }
 .layers-form .layer > span { display: flex; flex-direction: column; }
 .layers-form .layer-note { font-size: var(--font-small); }

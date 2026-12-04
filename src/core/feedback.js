@@ -7,6 +7,7 @@ import { fasterMate } from './facts.js';
 import { LOSS_MISTAKE } from './assess.js';
 import { sanLabel, otherColor } from './notation.js';
 import { sq, mv, mvSeq, plain, finalizeTexts, fenAfterMove } from './tokens.js';
+import { ideaTexts, uncovered } from './ideas.js';
 
 const MARK = { confirmed: '✓', partly: '~', 'not-true': '✗', 'n/a': '' };
 
@@ -524,12 +525,23 @@ function whyRaw(facts) {
 
 // ---------- main ----------
 
+/** The book headline: "📖 Classical Sicilian · on your line". */
+function bookLabel(o) {
+  const name = o.label ?? 'Book move';
+  const f = o.following;
+  return `📖 ${name}${f ? (f.on ? ' · on your line' : ' · off your line') : ''}`;
+}
+
 /**
- * @param {ReturnType<typeof import('./facts.js').moveFacts>} facts
+ * @param {ReturnType<typeof import('./facts.js').moveFacts>} facts  with `ideas`
+ *   (core/ideas.js moveIdeas) when the caller computed them
  * @param {import('./grade.js').TagGrade[]} grades
  * @param {ReturnType<typeof import('./grade.js').missed>} missedItems
+ * @param {{ effects?: boolean, guide?: { texts: string[] } | null }} [o]
+ *   `effects`: a move without a tag gets the line on what it does (its ideas, else its
+ *   effects); `guide`: the authored guide note for this move (marked text), if any
  */
-export function buildFeedback(facts, grades, missedItems, { effects = false } = {}) {
+export function buildFeedback(facts, grades, missedItems, { effects = false, guide = null } = {}) {
   const e = facts.engine;
   const mover = facts.move.color;
   const decided = Boolean(e?.decided);
@@ -542,17 +554,19 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
   const sb = shapeBuilder();
 
   // The opening section names the line ("Fits the …"), so the headline stays short.
+  // In book, the headline names the opening and, with a followed line, whether the move
+  // keeps to it; the "Follow the opening" tag result is the headline then.
   const headline = book
     ? {
         classification: 'book',
         book: true,
-        label: 'Book move',
+        label: bookLabel(o),
         evalBefore: e ? scoreText(e.evalBefore.score) : '—',
         evalAfter: e ? scoreText(e.evalAfter.score) : '—',
         winBefore: e?.evalBefore.winPct ?? null,
         winAfter: e?.evalAfter.winPct ?? null,
         loss: e?.loss ?? null,
-        text: 'Book move',
+        text: bookLabel(o),
       }
     : e && decided
     ? {
@@ -584,7 +598,8 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
   // the tag result shrinks to one muted line.
   const whyFirst = severity >= 1;
   const mutedTags = severity >= 2;
-  const tagLines = grades.map((gr) => {
+  const shownGrades = book ? grades.filter((gr) => gr.tag !== 'follow-opening') : grades;
+  const tagLines = shownGrades.map((gr) => {
     const line = mutedTags ? mutedTagLine(gr, facts) : tagLine(gr, facts);
     if (mutedTags) return line;
     if (gr.grade === 'confirmed' || gr.grade === 'partly') {
@@ -617,7 +632,8 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
       !tagSays(m) &&
       !(why?.step === 1 && m.kind.startsWith('hanging')) &&
       !(why?.step === 3 && m.kind === 'missed-win') &&
-      !(severity >= 2 && MISSED_TEXT[m.kind](m, mover).prefix === 'Also'),
+      // Mistake cards stay on the problem; book moves need no "Also" either.
+      !((severity >= 2 || book) && MISSED_TEXT[m.kind](m, mover).prefix === 'Also'),
   );
   const missedLines = shown.map((m) => {
     const { prefix, body } = MISSED_TEXT[m.kind](m, mover);
@@ -636,9 +652,16 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
     return { kind: m.kind, prefix, body, text: `${prefix}: ${body}` };
   });
 
-  // No tag given: what the move does, without a grade (muted on mistake cards, like
-  // the tag result there).
-  const fx = effects && !grades.length ? effectsText(facts) : null;
+  // What the move prepares (core/ideas.js), minus what the guide note already says. In
+  // the opening phase on every card; after it, in place of the effects line. No idea: a
+  // move without a tag gets its effects instead (muted on mistake cards, like the tag
+  // result there).
+  // Mistake and blunder cards stay on the problem: no guide note there.
+  const note = severity >= 2 ? null : guide;
+  const ideas = uncovered(facts.ideas ?? [], note ? note.texts.map(plain).join(' ') : null);
+  const ideaShown = ideas.length && (o?.phase || (effects && !grades.length)) ? ideaTexts(ideas, mover) : [];
+  const ideaLine = ideaShown.length ? { texts: ideaShown, muted: severity >= 2, ids: ideas.slice(0, ideaShown.length).map((x) => x.id) } : null;
+  const fx = effects && !grades.length && !ideaLine ? effectsText(facts) : null;
   const effectsLine = fx ? { text: fx, muted: severity >= 2 } : null;
 
   let better = null;
@@ -666,7 +689,7 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
     sb.arrow(fm.uci, 'green');
   }
 
-  const opening = o ? openingSection(o, dubious) : null;
+  const opening = o ? openingSection(o, dubious, book) : null;
 
   // Lines the line player can show.
   const lines = {
@@ -683,9 +706,11 @@ export function buildFeedback(facts, grades, missedItems, { effects = false } = 
   const segs = {};
   const out = finalizeTexts(
     {
-      headline, why, whyFirst, tagLines, effectsLine, missedLines, better, refutation, faster,
+      headline, why, whyFirst, tagLines, effectsLine, ideaLine, missedLines, better, refutation, faster,
       severity,
-      opening: opening && opening.texts.length ? { texts: opening.texts, book: opening.book, leads: opening.leads } : null,
+      phase: Boolean(o?.phase),
+      guide: note ? { texts: note.texts } : null,
+      opening: opening && opening.texts.length ? { texts: opening.texts, book: opening.book, leads: opening.leads, fit: opening.fit } : null,
       practice: null,
       prediction: null, lines, autoplay, shapes: sb.shapes,
     },
@@ -718,13 +743,16 @@ function cardFens(facts) {
  * end-of-phase summary. Names on the transpose / continue lines can be followed.
  * @param {NonNullable<ReturnType<typeof import('./phase.js').openingFacts>>} o
  * @param {boolean} dubious  in book, but the win% loss is a mistake or worse
+ * @param {boolean} [bookHeadline]  the headline already names the opening ("Fits the …" goes)
  */
-function openingSection(o, dubious) {
+function openingSection(o, dubious, bookHeadline = false) {
   const texts = [];
   const book = [];
   const lines = {};
   /** @type {{ index: number, prefix: string, choices: { label: string, name: string, index: number }[] }[]} */
   const leads = [];
+  /** Whether texts[0] says how the move fits the book (it goes first on the card). */
+  let fit = false;
   const named = (prefix, list) => {
     if (!list?.length) return;
     texts.push(`${prefix} ${list.map((c) => c.label).join(', ')}.`);
@@ -732,17 +760,23 @@ function openingSection(o, dubious) {
   };
   if (o.phase && o.inBook) {
     const f = o.following;
+    const n0 = texts.length;
     if (dubious) {
       texts.push(o.name ? `This is a named line (${o.name}), but Stockfish rates it poorly.` : 'This is a book line, but Stockfish rates it poorly.');
     } else {
       if (f && !f.on) texts.push(o.short && o.short !== f.short ? `Book, but leaves the ${f.short} for the ${o.short}.` : `Book, but leaves the ${f.short} line.`);
-      else if (f) texts.push(`Fits the ${f.name}.`);
-      else texts.push(o.current ? `Fits the ${o.current}.` : 'In book.');
+      else if (!bookHeadline) {
+        if (f) texts.push(`Fits the ${f.name}.`);
+        else texts.push(o.current ? `Fits the ${o.current}.` : 'In book.');
+      }
+      if (texts.length > n0) fit = true;
       named('Can still transpose to:', o.transposes);
       named('Continues as:', o.continues);
     }
+    if (dubious) fit = true;
   }
   if (o.phase && !o.inBook) {
+    fit = true;
     texts.push(o.bookMoves.length ? `Out of book: the book continued with ${orList(bookSans(o.bookMoves, o.color))}.` : 'Out of book: the known lines end here.');
     o.bookMoves.forEach((m, i) => {
       const kind = `book${i}`;
@@ -751,7 +785,7 @@ function openingSection(o, dubious) {
     });
   }
   if (o.summary) texts.push(summaryText(o.summary));
-  return { texts, book, lines, leads };
+  return { texts, book, lines, leads, fit };
 }
 
 /** "Opening: you followed the Najdorf for 8 moves and left it at move 9 with …h6 (book: …e6, …e5)." */
@@ -793,6 +827,7 @@ export function feedbackTexts(fb) {
     ...(fb.why ? fb.why.lines : []),
     ...fb.tagLines.map((l) => l.text),
     ...(fb.effectsLine ? [fb.effectsLine.text] : []),
+    ...(fb.ideaLine ? fb.ideaLine.texts : []),
     ...fb.missedLines.map((l) => l.text),
     ...(fb.better ? [fb.better.text] : []),
     ...(fb.refutation ? [fb.refutation.text] : []),

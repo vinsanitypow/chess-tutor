@@ -1,0 +1,123 @@
+# Opening guide: Sicilian Defense (focus: 2...d6 Open Sicilian)
+# Original text written for Chess Tutor. Ideas are general chess knowledge; wording is ours.
+id: sicilian
+title: Sicilian Defense
+family_match: "Sicilian Defense"   # names containing this string use this guide
+main_side: black
+
+overview: >
+  Black answers 1.e4 with 1…c5, fighting for d4 from the side instead of mirroring with
+  1…e5. The usual result is an unbalanced game: White gets space and quick development,
+  Black gets an extra center pawn and the half-open c-file.
+
+plans:
+  black:
+    - Pressure down the c-file, with a rook on c8 and the queen on c7.
+    - Push …b5 and …b4 to kick the knight on c3 and weaken White's hold on e4.
+    - Prepare the …d5 break; when it works, Black's game frees up.
+    - In many lines, the exchange sacrifice …Rxc3 to break up White's queenside.
+  white:
+    - Use the lead in development before Black finishes castling.
+    - Storm the kingside with pawns (f4, g4–g5), often after castling queenside.
+    - Put a knight on d5, the hole Black's pawns can't easily cover.
+    - The e5 break, to open lines toward Black's king.
+
+notes:
+  - at: "1.e4 c5"
+    text: >
+      The Sicilian. Black fights for d4 from the side. The usual plan is to trade the
+      c-pawn for White's d-pawn, leaving Black two center pawns to White's one.
+
+  - at: "1.e4 c5 2.Nf3"
+    text: >
+      White develops and gets ready for d4. The knight also watches d4 and e5.
+
+  - at: "1.e4 c5 2.Nf3 d6"
+    text: >
+      …d6 takes e5 away from White's pawn, so …Nf6 can come later without being chased
+      by e5. It also frees the c8 bishop and keeps the Najdorf, Dragon, Scheveningen and
+      Classical all on the table.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4"
+    text: >
+      The Open Sicilian. White opens the center to make use of a lead in development.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4"
+    text: >
+      The key trade: Black gives a wing pawn (c5) for a center pawn (d4). White gets
+      space and faster development; Black gets the extra center pawn and the open c-file.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4"
+    text: >
+      White's knight now stands in the center on d4. It's strong there, but it's also a
+      target Black will try to harass or trade.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6"
+    text: >
+      Develops with an attack on e4. White usually defends with 5.Nc3, which blocks the
+      c-pawn, so White can no longer clamp down on d5 with c4 (the Maróczy Bind).
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3"
+    text: >
+      Defends e4 and covers d5, the square Black wants for the …d5 break.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 a6"
+    text: >
+      The Najdorf. A quiet, useful move: it takes b5 from White's knight and bishop,
+      prepares …e5 (no Nb5 jump to d6) and …b5 for queenside space, and keeps every
+      option open one more move.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 a6 6.Be3"
+    text: >
+      The English Attack. White plans f3, Qd2 and castling queenside, then a g4–g5 pawn
+      storm. f3 also stops …Ng4 from hitting the bishop on e3.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 a6 6.Bg5"
+    text: >
+      Pressures the knight on f6, which guards d5 and eyes e4, and prepares f4 for a fast
+      attack in the center.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 a6 6.Bc4"
+    text: >
+      The Fischer–Sozin. The bishop aims at e6 and f7. Black usually blunts it with …e6
+      and chases it with …b5.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 a6 6.Be2"
+    text: >
+      The quiet classical line. White castles kingside and plays for slow pressure. Black
+      often answers …e5, pushing the knight off d4 and claiming central space.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 g6"
+    text: >
+      The Dragon. Black fianchettoes: the bishop on g7 will aim down the long diagonal at
+      d4 and White's queenside.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 g6 6.Be3"
+    text: >
+      The Yugoslav Attack starts: Be3, f3, Qd2, castling queenside, then h4–h5 to open the
+      h-file toward Black's king. Both sides race to attack.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 e6"
+    text: >
+      The Scheveningen. Pawns on d6 and e6 form a compact center guarding d5, e5 and f5.
+      Solid and flexible; Black waits to see where White commits.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 Nc6"
+    text: >
+      The Classical. Black develops and adds pressure on d4. White's main tries are 6.Bg5
+      (Richter-Rauzer) and 6.Bc4 (Sozin).
+
+  - at: "1.e4 c5 2.c3"
+    text: >
+      The Alapin. White prepares d4 so a pawn can recapture on d4 and keep two center
+      pawns. Black's best answers hit e4 at once with …d5 or …Nf6.
+
+  - at: "1.e4 c5 2.Nf3 d6 3.Bb5+"
+    text: >
+      The Moscow Variation. White develops with check and aims to trade bishops, steering
+      away from the sharpest Open lines. Black blocks with …Bd7 or …Nd7.
+
+  - at: "1.e4 c5 2.Nc3"
+    text: >
+      Often the start of the Closed Sicilian or Grand Prix Attack. White holds d4 back and
+      plans f4 and a kingside attack.

@@ -8,15 +8,19 @@
  * @param {number[]} heights  each item's height, px
  * @param {number} avail  the page area's height, px
  * @param {number} [gap]  space between items on a page, px
+ * @param {{ firstMax?: number | null, breaks?: number[], cont?: boolean[] }} [o]
+ *   `firstMax`: items on the first page at most; `breaks`: items that start a new page;
+ *   `cont`: items that continue the one before (they don't count toward firstMax)
  * @returns {number[][]}  item indexes per page (at least one page)
  */
-export function paginate(heights, avail, gap = 0) {
+export function paginate(heights, avail, gap = 0, { firstMax = null, breaks = [], cont = [] } = {}) {
   const pages = [];
   let cur = [];
   let used = 0;
   heights.forEach((h, i) => {
     const need = cur.length ? used + gap + h : h;
-    if (cur.length && need > avail) {
+    const full = !pages.length && firstMax && !cont[i] && cur.filter((j) => !cont[j]).length >= firstMax;
+    if (cur.length && (need > avail || full || breaks.includes(i))) {
       pages.push(cur);
       cur = [];
       used = 0;
